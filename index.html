@@ -1030,7 +1030,7 @@ function vSuivi(){
   const list=all.filter(flt[f]);
   const chips=[["cours","En cours"],["cmd","À commander / commandées"],["aprep","À préparer"],["pret","Préparées, à livrer"],["impaye","Pas payées"],["fini","Terminées"],["toutes","Toutes"]];
   const du=all.filter(o=>!o.paye).reduce((t,o)=>t+Math.max(0,o.total-orderMeta(o).acompte),0);
-  return `<h1>Suivi des commandes</h1>
+  return `<div style="display:flex;justify-content:space-between;align-items:center;gap:8px"><h1 style="margin:0">Suivi des commandes</h1><button class="btn small sec" data-act="suivipdfmenu">📄 PDF</button></div>
   <p class="note">Chaque vente enregistrée devient une commande. Fais-la avancer étape par étape : commandée chez Chogan, reçue, préparée, livrée. Le paiement se coche à part.</p>
   <div class="tiles"><button class="tile" data-suivi="cours"><b>${cnt("cours")}</b><span>En cours</span></button><button class="tile ${cnt("aprep")?"alert":""}" data-suivi="aprep"><b>${cnt("aprep")}</b><span>À préparer</span></button><button class="tile" data-suivi="pret"><b>${cnt("pret")}</b><span>Préparées, à livrer</span></button><div class="tile ${du?"alert":""}"><b class="money" style="font-size:20px">${eur(du)}</b><span>Reste à encaisser</span></div></div>
   <div class="chips" role="group" aria-label="Filtrer les commandes" style="margin:12px 0">${chips.map(([k,l])=>`<button class="chip" data-suivi="${k}" aria-pressed="${f===k}">${esc(l)} · ${cnt(k)}</button>`).join("")}</div>
@@ -1147,7 +1147,7 @@ class MiniPDF{ constructor(){ this.k=72/25.4; this.H=297; this.pages=[[]]; this.
   width(str){ const w=HELV_W[this.bold?1:0]; let t=0; for(const ch of String(str)){ const c=this.code(ch); t+=(c>=32?w[c-32]:0)||556; } return t*this.fs/1000/this.k; }
   enc(str){ let o=""; for(const ch of String(str)){ const c=this.code(ch); if(c===40||c===41||c===92) o+="\\"+String.fromCharCode(c); else if(c<32) o+=" "; else if(c>126) o+="\\"+c.toString(8).padStart(3,"0"); else o+=String.fromCharCode(c); } return o; }
   f(n){ return (Math.round(n*100)/100).toString(); }
-  rect(x,y,w,h){ const k=this.k; this.cur.push(`${this.fill} rg ${this.f(x*k)} ${this.f((this.H-y-h)*k)} ${this.f(w*k)} ${this.f(h*k)} re f`); }
+  rect(x,y,w,h,st){ const k=this.k; if(st==="S") this.cur.push(`${this.dc} RG 0.8 w ${this.f(x*k)} ${this.f((this.H-y-h)*k)} ${this.f(w*k)} ${this.f(h*k)} re S`); else this.cur.push(`${this.fill} rg ${this.f(x*k)} ${this.f((this.H-y-h)*k)} ${this.f(w*k)} ${this.f(h*k)} re f`); }
   line(x1,y1,x2,y2){ const k=this.k; this.cur.push(`${this.dc} RG 0.6 w ${this.f(x1*k)} ${this.f((this.H-y1)*k)} m ${this.f(x2*k)} ${this.f((this.H-y2)*k)} l S`); }
   text(str,x,y,o){ str=String(str); if(o&&o.align==="right") x-=this.width(str); else if(o&&o.align==="center") x-=this.width(str)/2; const k=this.k;
     this.cur.push(`BT ${this.tc} rg /${this.bold?"F2":"F1"} ${this.fs} Tf ${this.f(x*k)} ${this.f((this.H-y)*k)} Td (${this.enc(str)}) Tj ET`); }
@@ -1162,6 +1162,51 @@ class MiniPDF{ constructor(){ this.k=72/25.4; this.H=297; this.pages=[[]]; this.
 const pdfTxt=t=>String(t==null?"":t).replace(/[\u{1F000}-\u{1FFFF}\u{2600}-\u{27BF}\u{FE0F}\u{200D}]/gu,"").replace(/[\u2009\u200a]/g," ").replace(/\u2212/g,"-").replace(/\u202f|\u00a0/g," ").replace(/\s+$/,"").trim();
 const pdfEur=n=>pdfTxt(eur(n));
 function brandRGB(){ let h=(getComputedStyle(document.documentElement).getPropertyValue("--btn")||"").trim()||APP.color||"#8E2C48"; if(!/^#[0-9a-f]{6}$/i.test(h)) h=APP.color||"#8E2C48"; return [1,3,5].map(i=>parseInt(h.slice(i,i+2),16)); }
+function sheetSuiviPDF(){ const all=CALC.orders; const n={aprep:all.filter(o=>o.etape===2).length, pret:all.filter(o=>o.etape===3).length, cours:all.filter(o=>!o.livre).length};
+  openSheet(`<div class="sheet-head"><h2 style="margin:0">Récap des commandes en PDF</h2><button class="x" data-act="close" aria-label="Fermer">×</button></div>
+  <p class="note">À imprimer ou à garder sur ton téléphone. Sans points ni prix d'achat.</p>
+  <div class="list">${[["aprep","🛍️ À préparer","Liste de préparation (tous les produits à sortir) et le détail par cliente, avec cases à cocher."],["pret","🚗 Prêtes à livrer","Feuille de tournée : adresses, téléphones, produits et montants à encaisser."],["cours","📋 Toutes les commandes en cours","Le point complet, de « à commander » à « prête à livrer »."]].map(([k,t,d])=>`<button class="row" data-act="suivipdf" data-k="${k}" ${n[k]?"":"disabled style=\"opacity:.5\""}><span class="grow"><span class="t1">${t} · ${n[k]}</span><br><span class="t2">${d}</span></span><span class="t2" aria-hidden="true">›</span></button>`).join("")}</div>`); }
+async function suiviPDF(kind, btn){ const sel={aprep:o=>o.etape===2, pret:o=>o.etape===3, cours:o=>!o.livre}[kind]; const list=CALC.orders.filter(sel).sort((a,b)=>a.date.localeCompare(b.date)); if(!list.length){ toast("Aucune commande dans cette catégorie."); return; }
+  const titre={aprep:"Commandes à préparer",pret:"Commandes à livrer",cours:"Commandes en cours"}[kind];
+  if(btn){ btn.disabled=true; }
+  try{ const doc=new MiniPDF(); const [r,g,b]=brandRGB(); const W=210, M=14; let y; const txt=(t,x,yy,o2)=>doc.text(pdfTxt(t),x,yy,o2||{});
+    const light=[r,g,b].map(v=>Math.round(v+(255-v)*.86));
+    const band=(first)=>{ doc.setFillColor(r,g,b); doc.rect(0,0,W,first?24:14,"F"); doc.setTextColor(255,255,255); doc.setFont("helvetica","bold"); doc.setFontSize(first?16:11); txt(titre,M,first?12:9.5);
+      doc.setFont("helvetica","normal"); doc.setFontSize(9); txt((MOI.marque||MOI.nom||APP.name)+" - "+new Date().toLocaleDateString("fr-FR",{weekday:"long",day:"numeric",month:"long",year:"numeric"}),first?M:W-M,first?19:9.5,first?{}:{align:"right"}); doc.setTextColor(30,30,30); y=first?33:22; };
+    const need=h=>{ if(y+h>284){ doc.addPage(); band(false); return true; } return false; };
+    const box=(x,yy)=>{ doc.setDrawColor(r,g,b); doc.rect(x,yy-3.4,3.8,3.8,"S"); };
+    band(true);
+    const reste=o=>o.paye?0:Math.max(0,o.total-orderMeta(o).acompte); const totDu=list.reduce((t,o)=>t+reste(o),0);
+    doc.setFontSize(10); txt(`${list.length} commande${list.length>1?"s":""} · ${list.reduce((t,o)=>t+o.lines.reduce((a,v)=>a+(Number(v.qty)||0),0),0)} produits · à encaisser : ${pdfEur(totDu)}`,M,y); y+=8;
+    if(kind!=="pret"){ const agg=new Map(); for(const o of list) for(const v of o.lines){ const k=String(v.code||v.label||"").toUpperCase(); const p=BYCODE.get(k)||{}; const cur=agg.get(k)||{k,n:p.n||v.label||k,eq:p.t==="p"?p.eq:"",q:0,cl:[]}; cur.q+=Number(v.qty)||0; { const cc=S.clients.get(o.client)||{}; cur.cl.push(cc.prenom||clientName(cc)); } agg.set(k,cur); }
+      const rows=[...agg.values()].sort((a,b)=>a.k.localeCompare(b.k));
+      doc.setFont("helvetica","bold"); doc.setFontSize(12); doc.setTextColor(r,g,b); txt("Liste de préparation",M,y); doc.setTextColor(30,30,30); y+=6;
+      doc.setFillColor(...light); doc.rect(M,y-4.6,W-2*M,7,"F"); doc.setFontSize(8.5); doc.setTextColor(r,g,b); txt("Réf.",M+8,y); txt("Produit",M+30,y); txt("Qté",160,y,{align:"right"}); txt("Pour",166,y); doc.setTextColor(30,30,30); doc.setFont("helvetica","normal"); y+=7;
+      for(const it of rows){ const nl=doc.splitTextToSize(pdfTxt(it.n+(it.eq?" ("+it.eq+")":"")),112); const h=4.5*nl.length+1.6; need(h); box(M+1,y); doc.setFontSize(9.5); txt(it.k,M+8,y); nl.forEach((l,i)=>txt(l,M+30,y+i*4.5)); doc.setFont("helvetica","bold"); txt(String(it.q),160,y,{align:"right"}); doc.setFont("helvetica","normal"); doc.setFontSize(8); doc.setTextColor(110,110,110); txt([...new Set(it.cl)].join(", ").slice(0,28),166,y); doc.setTextColor(30,30,30); y+=h; }
+      y+=6; }
+    doc.setFont("helvetica","bold"); doc.setFontSize(12); doc.setTextColor(r,g,b); need(12); txt(kind==="pret"?"Feuille de tournée":"Détail par cliente",M,y); doc.setTextColor(30,30,30); y+=5;
+    for(const o of list){ const c=S.clients.get(o.client)||{}; const m=orderMeta(o); const lines=groupLines(o.lines);
+      const est=8+5*3+lines.length*5+(m.note?5:0); need(Math.min(est,60));
+      doc.setDrawColor(210,210,210); doc.line(M,y,W-M,y); y+=6;
+      doc.setFont("helvetica","bold"); doc.setFontSize(11); txt(clientName(c),M,y); doc.setFontSize(10); txt(o.paye?"Payée":"À encaisser : "+pdfEur(reste(o)),W-M,y,{align:"right"}); y+=5;
+      doc.setFont("helvetica","normal"); doc.setFontSize(9); doc.setTextColor(80,80,80);
+      const info=[c.tel, "Commande du "+fdate(o.date)+" · "+ETAPES[o.etape], isDom(m.livraison)?"Livraison : "+(adresseOf(c)||"adresse manquante")+(m.port?" (port "+pdfEur(m.port)+")":""):m.livraison, m.paiement&&!o.paye&&m.paiement!==PAIE[0]?"Paiement prévu : "+m.paiement:""].filter(Boolean);
+      for(const l of info) for(const s2 of doc.splitTextToSize(pdfTxt(l),W-2*M)){ need(5); txt(s2,M,y); y+=4.4; }
+      doc.setTextColor(30,30,30); y+=1.5;
+      for(const v of lines){ need(5.5); doc.setFontSize(9.5);
+        if(v.cof){ box(M+1,y); txt("1 x "+v.nom,M+8,y); txt(pdfEur(v.total),W-M,y,{align:"right"}); y+=5; continue; }
+        const p=BYCODE.get(String(v.code||"").toUpperCase())||{}; box(M+1,y); const nm=(Number(v.qty)||0)+" x "+(p.n||v.label||v.code)+(p.t==="p"&&p.eq?" ("+p.eq+")":"")+(v.code?"  "+v.code:"");
+        doc.splitTextToSize(pdfTxt(nm),150).forEach((l,i)=>{ txt(l,M+8,y+i*4.4); }); txt(v.offert?"Offert":pdfEur((Number(v.qty)||0)*(Number(v.pu)||0)),W-M,y,{align:"right"}); y+=4.4*Math.max(1,doc.splitTextToSize(pdfTxt(nm),150).length)+0.8; }
+      doc.setFont("helvetica","bold"); doc.setFontSize(9.5); need(5); txt("Total "+pdfEur(o.total)+(m.acompte>0&&!o.paye?" · acompte "+pdfEur(m.acompte):""),W-M,y,{align:"right"}); doc.setFont("helvetica","normal"); y+=5;
+      if(m.note){ doc.setFontSize(9); doc.setTextColor(80,80,80); for(const s2 of doc.splitTextToSize(pdfTxt("Note : "+m.note),W-2*M)){ need(5); txt(s2,M,y); y+=4.4; } doc.setTextColor(30,30,30); }
+      y+=2; }
+    need(12); y+=3; doc.setFillColor(...light); doc.rect(M,y-5,W-2*M,9,"F"); doc.setFont("helvetica","bold"); doc.setFontSize(11); doc.setTextColor(r,g,b); txt("Total à encaisser",M+3,y+0.8); txt(pdfEur(totDu),W-M-3,y+0.8,{align:"right"}); doc.setTextColor(30,30,30);
+    const name=(titre+"_"+today()).normalize("NFD").replace(/[\u0300-\u036f]/g,"").replace(/[^A-Za-z0-9_-]+/g,"_")+".pdf";
+    const blob=doc.output(); const file=new File([blob],name,{type:"application/pdf"});
+    if(!window.claude && navigator.canShare && navigator.canShare({files:[file]})){ try{ await navigator.share({files:[file], title:titre}); }catch(e2){ if(e2&&e2.name!=="AbortError") await saveBlob(blob,name); } }
+    else { await saveBlob(blob,name); toast("PDF enregistré dans tes téléchargements."); }
+  }catch(err){ console.error(err); toast("Création du PDF impossible, réessaie."); }
+  if(btn) btn.disabled=false; }
 async function bonPDF(key, btn){ const o=CALC.orders.find(x=>x.key===key); if(!o) return; const c=S.clients.get(o.client)||{}; const m=orderMeta(o);
   if(btn){ btn.disabled=true; btn.dataset.lbl=btn.textContent; btn.textContent="Création du PDF…"; }
   try{ const doc=new MiniPDF(); const [r,g,b]=brandRGB(); const W=210, M=15; let y;
@@ -1397,6 +1442,8 @@ document.addEventListener("click", async e=>{
   if(act==="eedel"){ if(a.dataset.confirm!=="1"){ a.dataset.confirm="1"; a.textContent="Supprimer ?"; return; } const cid=((a.dataset.col==="echantillons"?S.ech:S.envies).get(a.dataset.eid)||{}).client; a.disabled=true; try{ await S.db.doc(a.dataset.col+"/"+a.dataset.eid).delete(); toast("Supprimé."); if(document.querySelector(".sheet")&&cid) setTimeout(()=>sheetClient(cid),200); }catch(err){ a.disabled=false; } return; }
   if(act==="goto"){ S.view=a.dataset.v; if(a.dataset.stf){ S.stockFilter=a.dataset.stf; S.q=""; } if(a.dataset.sf) S.suiviFilter=a.dataset.sf; if(a.dataset.day) S.relDay=a.dataset.day; render(); window.scrollTo(0,0); return; }
   if(act==="bonpdf"){ bonPDF(a.dataset.key, a); return; }
+  if(act==="suivipdfmenu"){ sheetSuiviPDF(); return; }
+  if(act==="suivipdf"){ suiviPDF(a.dataset.k, a); return; }
   if(act==="steq"){ const id=a.dataset.id, c=S.team.get(id); if(!c||stEq(c)===a.dataset.s) return; const st=a.dataset.s;
     await write("equipe/"+id,{statutEq:st, statutHist:[...(c.statutHist||[]),{d:today(),s:st}].slice(-20)},true);
     toast(st==="Conseillère"?"Elle redevient conseillère.":st==="Client Insider"?"Passée en Client Insider : elle reste dans ton équipe.":"Passée en cliente simple : elle reste dans ton équipe."); setTimeout(()=>sheetConsView(id),200); return; }
