@@ -839,14 +839,23 @@ function vAccueil(){
     return h;
   }
 }
+const CATS=["Parfums","Recharges & étuis","Corps & brumes","Soins visage & corps","Maquillage","Maison & ambiance","Entretien Brilhome","Compléments","Autres"];
+function catOf(p){ const g=p.g||"", k=p.k||"";
+  if(/brume/i.test(k)||/^Gels douche/.test(g)) return "Corps & brumes";
+  if(/^Parfums/.test(g)) return "Parfums"; if(/^Recharges/.test(g)) return "Recharges & étuis";
+  if(/^Aurodhea|^Peptilux/.test(g)) return "Soins visage & corps"; if(/^Maquillage/.test(g)) return "Maquillage";
+  if(/^Cooperativa/.test(g)) return "Maison & ambiance"; if(/^Brilhome/.test(g)) return "Entretien Brilhome"; if(/^SuppleFit/.test(g)) return "Compléments"; return "Autres"; }
 function vStock(){
   const f=S.stockFilter, q=norm(S.q);
   let codes=f==="cat"?CAT.map(p=>p.c.toUpperCase()):[...new Set([...S.stock.keys(), ...[...CALC.avail.keys()]])].filter(k=>BYCODE.get(k));
   codes=codes.filter(k=>{ const a=CALC.avail.get(k)||0, s=S.stock.get(k)||{}; if(f==="dispo") return a>0; if(f==="alerte") return a<=0 || a<=(Number(s.seuil)||0); return true; });
   if (q) codes=codes.filter(k=>{ const p=BYCODE.get(k); return q.split(" ").every(w=>norm(p.c+" "+p.n+" "+p.eq+" "+p.g).includes(w)); });
+  const catN=new Map(); for(const k of codes){ const c=catOf(BYCODE.get(k)); catN.set(c,(catN.get(c)||0)+1); }
+  const cat=S.stockCat&&catN.has(S.stockCat)?S.stockCat:""; if(cat) codes=codes.filter(k=>catOf(BYCODE.get(k))===cat);
+  const catChips=["valise","cadeaux","perso","cof"].includes(f)?"":`<div style="display:flex;align-items:center;gap:8px;margin-top:8px"><label for="stock-cat" class="t2" style="flex:none;font-weight:700">Catégorie</label><select id="stock-cat" class="in" style="flex:1;${cat?"border-color:var(--btn);font-weight:700":""}"><option value="">Toutes (${[...catN.values()].reduce((a,b)=>a+b,0)})</option>${CATS.filter(c=>catN.get(c)).map(c=>`<option value="${esc(c)}" ${cat===c?"selected":""}>${esc(c)} (${catN.get(c)})</option>`).join("")}</select></div>`;
   codes.sort((a,b)=> (BYCODE.get(a).g).localeCompare(BYCODE.get(b).g) || a.localeCompare(b));
   let h=`<div class="search"><input id="q-stock" type="search" autocomplete="off" placeholder="${f==="cat"?"Chercher dans tout le catalogue…":"Filtrer mon stock…"}" value="${esc(S.q)}" aria-label="Filtrer le stock"></div>
-  <div class="chips" role="group" aria-label="Filtre">${[["tous","Mon stock"],["dispo","Disponibles"],["alerte","Ruptures & bas"],["expo","En exposition"],["perso","Conso perso"],["valise","🧳 Ma valise salon"],["cadeaux","🎁 Cadeaux offerts"],["cof","🎁 Coffrets cadeaux"],["cat","Tout le catalogue"]].map(([k,l])=>`<button class="chip" data-filter="${k}" aria-pressed="${f===k}">${l}</button>`).join("")}</div>
+  <div class="chips" role="group" aria-label="Filtre">${[["tous","Mon stock"],["dispo","Disponibles"],["alerte","Ruptures & bas"],["expo","En exposition"],["perso","Conso perso"],["valise","🧳 Ma valise salon"],["cadeaux","🎁 Cadeaux offerts"],["cof","🎁 Coffrets cadeaux"],["cat","Tout le catalogue"]].map(([k,l])=>`<button class="chip" data-filter="${k}" aria-pressed="${f===k}">${l}</button>`).join("")}</div>${catChips}
   <div class="btns" style="margin:10px 0"><button class="btn small" data-act="entree">+ Réception / ajout au stock</button><button class="btn small sec" data-act="perso">Ma conso perso</button><button class="btn small sec" data-act="cadeau">🎁 Cadeau offert</button><button class="btn small ghost" data-act="sortie">− Autre sortie</button><button class="btn small ghost" data-act="expo">Mettre en exposition</button><button class="btn small ghost" data-act="newprod">+ Nouveau produit</button></div>
   <p class="note">${nb(CALC.pieces)} pièces vendables · ${eur(CALC.value)} au prix d'achat${CALC.expoPcs?` · ${nb(CALC.expoPcs)} en exposition (${eur(CALC.expoVal)})`:""}</p>`;
   if(f==="cof"){ return h+vCoffrets(true); }
@@ -1391,6 +1400,7 @@ document.addEventListener("click", async e=>{
   const go=e.target.closest("[data-go]"); if(go){ if(go.closest(".sheet")) closeSheet(); S.view=go.dataset.go; S.q=""; render(); $("#main").scrollTop=0; if(S.view==="recherche") $("#q-main")?.focus(); return; }
   const tab=e.target.closest("#tabs button"); if(tab){ S.view=tab.dataset.v; S.q=""; render(); $("#main").scrollTop=0; return; }
   const ch=e.target.closest("[data-filter]"); if(ch){ S.stockFilter=ch.dataset.filter; render(); return; }
+  const cc=e.target.closest("[data-cat]"); if(cc){ S.stockCat=cc.dataset.cat; render(); return; }
   const bp=e.target.closest("[data-bestp]"); if(bp){ S.bestP=bp.dataset.bestp; render(); return; }
   const bt=e.target.closest("[data-bestt]"); if(bt){ S.bestT=bt.dataset.bestt; render(); return; }
   const th=e.target.closest("[data-theme-set]"); if(th){ applyTheme(th.dataset.themeSet); fillMenu(); return; }
@@ -1675,7 +1685,8 @@ document.addEventListener("input", e=>{
   if(id==="sale-note"){ S.cart.note=e.target.value; saveDraft(); return; }
   if(id==="mf-code"){ const r=searchProducts(e.target.value,6); $("#mf-res").innerHTML=r.length&&!BYCODE.get(e.target.value.toUpperCase())?`<div class="list" style="margin-top:6px">${r.map(p=>productRow(p,"mfpick")).join("")}</div>`:""; }
 });
-document.addEventListener("change", e=>{ if(e.target.id==="ck-mar"){ const id=e.target.dataset.id, c=S.team.get(id); if(c) write("equipe/"+id,{...c, marraine:e.target.value.trim()}); return; }
+document.addEventListener("change", e=>{ if(e.target.id==="stock-cat"){ S.stockCat=e.target.value; render(); return; }
+  if(e.target.id==="ck-mar"){ const id=e.target.dataset.id, c=S.team.get(id); if(c) write("equipe/"+id,{...c, marraine:e.target.value.trim()}); return; }
   if(e.target.id==="imp-file"&&e.target.files&&e.target.files[0]){ importJSON(e.target.files[0]); e.target.value=""; return; }
   if(e.target.id==="sale-statut") S.cart.statut=e.target.value;
   if(e.target.id==="pt-m" && e.target.value) sheetPts(e.target.value);
