@@ -938,7 +938,7 @@ function vClientes(){
   const chips=[["toutes","Toutes"],["ose","Sur Osé-Clat"],["nonose","Pas sur Osé-Clat"],...PROFILS.map(p=>[p,p])];
   return `<div class="search"><input id="q-cli" type="search" autocomplete="off" placeholder="Nom, prénom, ville ou téléphone…" value="${esc(q)}" aria-label="Rechercher une cliente"></div>
   <div class="chips" role="group" aria-label="Filtrer les clientes">${chips.map(([k,l])=>`<button class="chip" data-clifilter="${esc(k)}" aria-pressed="${f===k}">${esc(l)}</button>`).join("")}</div>${salSel}
-  <div class="btns" style="margin:10px 0"><button class="btn small" data-act="newclient">+ Nouvelle cliente</button></div>
+  <div class="btns" style="margin:10px 0"><button class="btn small" data-act="newclient">+ Nouvelle cliente</button><button class="btn small ghost" data-act="expcsv" data-ids="${list.length<S.clients.size?esc(list.map(([id])=>id).join(",")):""}">⬇ Exporter ${list.length<S.clients.size?"cette liste":"en CSV"}</button></div>
   <p class="note">${list.length} fiche${list.length>1?"s":""}${f!=="toutes"||sal?" sur "+S.clients.size:""}${sal?" · rencontrées ou ayant acheté à « "+esc(sal)+" »":""}</p>
   <div class="list">${list.length?list.map(([id,c])=>clientRow(id,c)).join(""):`<div class="empty">Aucune cliente trouvée.</div>`}</div>`;
 }
@@ -984,6 +984,20 @@ function buildExport(){
   for(const p of CAT) cat.push([p.c,p.n,p.eq,p.g,p.k,p.f,n(p.pv),n(p.pa),p.pv!=null&&p.pa!=null?Math.round((p.pv-p.pa)*100)/100:null,n(p.pt),p.mod?"Modifié":p.neuf?"Ajouté":""]);
   return xlsx([["Stock",stock],["Ventes",ventes],["Clientes",cli],["Mouvements",mv],["Relances",rel],["Catalogue",cat]]);
 }
+function csvCell(v){ v=v==null?"":String(v); return /[";\n\r]/.test(v)?'"'+v.replace(/"/g,'""')+'"':v; }
+async function exportClientsCSV(btn, onlyIds){
+  const st=new Map(); for(const o of CALC.orders){ const x=st.get(o.client)||{n:0,t:0,last:""}; x.n++; x.t+=o.total; if(o.date>x.last) x.last=o.date; st.set(o.client,x); }
+  let rows=[...S.clients.entries()]; if(onlyIds) rows=rows.filter(([id])=>onlyIds.has(id)); rows.sort((a,b)=>clientName(a[1]).localeCompare(clientName(b[1]),"fr"));
+  const head=["Nom","Prénom","Téléphone","E-mail","Adresse","Code postal","Ville","Anniversaire","Statut","Profils","Rencontrée à","Salons d'achat","Accepte d'être recontactée","Fiche créée le","Nombre de commandes","Total des achats (€)","Dernier achat","Produits préférés","Notes"];
+  const lines=[head.map(csvCell).join(";")];
+  for(const [id,c] of rows){ const x=st.get(id)||{n:0,t:0,last:""}; const sal=[...new Set(CALC.ventes.filter(v=>v.client===id&&v.salon).map(v=>v.salon))].join(", ");
+    const an=c.anniv?(/^\d{4}-\d{2}-\d{2}$/.test(c.anniv)?fdate(c.anniv):c.anniv):"";
+    const telF=(()=>{ const d=String(c.tel||"").replace(/\D/g,""); return /^0\d{9}$/.test(d)?d.replace(/(\d{2})(?=\d)/g,"$1 "):(c.tel||""); })();
+    lines.push([c.nom||"",c.prenom||"",telF,c.email||"",c.adresse||"",c.cp||"",c.ville||"",an,c.statut||"",(c.profils||[]).join(", "),c.origine||"",sal,c.rgpd?"oui ("+fdate(c.rgpd)+")":"non",c.created?fdate(c.created):"",x.n,x.t.toFixed(2).replace(".",","),x.last?fdate(x.last):"",c.pref||"",c.obs||""].map(csvCell).join(";")); }
+  const blob=new Blob(["\ufeff"+lines.join("\r\n")],{type:"text/csv;charset=utf-8"}); const name=fileBase()+"_clientes_"+today()+".csv";
+  if(btn) btn.disabled=true;
+  try{ await saveBlob(blob,name); toast(rows.length+" fiche"+(rows.length>1?"s":"")+" exportée"+(rows.length>1?"s":"")+"."); }catch(err){ if(!err||err.code!=="declined") toast("Export impossible pour le moment, réessaie."); }
+  if(btn) btn.disabled=false; }
 async function exportExcel(btn){
   btn.disabled=true;
   try{
@@ -1021,7 +1035,7 @@ function vDonnees(){ const n=COLS.reduce((t,[,k])=>t+(S[k] instanceof Map?S[k].s
   return `<h1>Mes données</h1>
   ${u?`<div class="card"><div class="t1">Connectée : ${esc(u.email||"")}</div><p class="note">Tes données sont enregistrées sur ton compte et synchronisées sur tous tes appareils.</p><button class="btn ghost" data-act="fblogout">Se déconnecter</button></div>`:""}
   <div class="card"><div class="sect" style="margin-top:0">Sauvegarder</div><p class="note">${n} éléments (stock, clientes, ventes, commandes, agenda…). Le fichier .json te sert de sauvegarde, ou à transférer tes données dans la nouvelle appli.</p>
-  <div class="btns"><button class="btn" data-act="expjson">Sauvegarder mes données (.json)</button><button class="btn sec" data-act="export">Export Excel</button></div></div>
+  <div class="btns"><button class="btn" data-act="expjson">Sauvegarder mes données (.json)</button><button class="btn sec" data-act="export">Export Excel</button><button class="btn sec" data-act="expcsv">Mes clientes (.csv)</button></div></div>
   ${S.readOnly?"":`<div class="card"><div class="sect" style="margin-top:0">Importer une sauvegarde</div><p class="note">Choisis un fichier « …_donnees_….json » créé avec « Sauvegarder mes données ». Les éléments du fichier sont ajoutés, et ceux qui existent déjà sont remplacés par la version du fichier.</p>
   <label class="btn sec" style="display:inline-flex;cursor:pointer">Choisir le fichier<input id="imp-file" type="file" accept=".json,application/json" style="display:none"></label><p class="note" id="imp-st" aria-live="polite">${esc(S.impMsg||"")}</p></div>`}`; }
 function orderCard(o){
@@ -1515,6 +1529,7 @@ document.addEventListener("click", async e=>{
     ${code&&p.mod?`<button class="btn ghost" style="width:100%;margin-top:10px" data-act="resetprod" data-code="${esc(code)}">Revenir aux infos d'origine</button>`:""}`); return; }
   if(act==="resetprod"){ a.disabled=true; try{ await S.db.doc("produits/"+a.dataset.code).delete(); closeSheet(); toast("Infos d'origine rétablies."); }catch(err){ a.disabled=false; } return; }
   if(act==="export"){ exportExcel(a); return; }
+  if(act==="expcsv"){ exportClientsCSV(a, a.dataset.ids?new Set(a.dataset.ids.split(",")):null); return; }
   if(act==="noop") return;
   if(act==="bilan"){ sheetBilan(a.dataset.nom||""); return; }
   if(act==="event"){ sheetEvent(a.dataset.id); return; }
