@@ -488,7 +488,7 @@ function fidCard(id, big){ const f=CALC.fid.get(id); if(!f) return ""; const N=f
   return `<div style="display:flex;gap:${big?6:3}px;flex-wrap:wrap;align-items:center">${dots}</div>`; }
 function annivTag(c){ const i=annivInfo(c); if(!i||!i.mois) return ""; return `<span class="tag ose">🎂 ${i.label}${i.used?" ✓":" · −10 %"}</span>`; }
 function fidTag(id){ const f=CALC&&CALC.fid&&CALC.fid.get(id); if(!f) return ""; return f.due>0?`<span class="tag ose">🎁 Cadeau fidélité à offrir</span>`:f.n?`<span class="tag">Fidélité ${f.prog}/${f.N}</span>`:""; }
-function tagsHtml(c,id){ const t=(c.profils||[]).map(p=>`<span class="tag ${p==="Recrutement"?"rec":""}">${esc(p)}</span>`).join(""); const fd=id?fidTag(id):""; const an=annivTag(c); const nw=newTag(c.created); return (c.osec||t||fd||an||nw)?`<span class="tags">${nw}${an}${fd}${c.osec?`<span class="tag ose">Osé-Clat ✓</span>`:""}${t}</span>`:""; }
+function tagsHtml(c,id){ const t=(c.profils||[]).map(p=>`<span class="tag ${p==="Recrutement"?"rec":""}">${esc(p)}</span>`).join(""); const fd=id?fidTag(id):""; const an=annivTag(c); const nw=newTag(c.created); const og=c.origine?`<span class="tag">📍 ${esc(c.origine)}</span>`:""; return (c.osec||t||fd||an||nw||og)?`<span class="tags">${nw}${an}${fd}${og}${c.osec?`<span class="tag ose">Osé-Clat ✓</span>`:""}${t}</span>`:""; }
 function clientRow(id,c,action="client"){
   const tot=clientTotals(id); if(c._pending) c={...c, obs:c.obs};
   return `<button class="row" data-act="${action}" data-id="${esc(id)}"><span class="avatar">${esc(initials(c).toUpperCase())}</span><span class="grow"><span class="t1">${esc(clientName(c))}</span><br><span class="t2">${esc(c.tel||"")}${c.ville?" · "+esc(c.ville):""}</span>${c._pending?`<br><span class="pill p-bas">En attente de réseau</span>`:""}${tagsHtml(c,id)}</span><span class="right t2 money">${tot.n?eur(tot.ca):""}</span></button>`;
@@ -926,15 +926,20 @@ function vCommander(){
   h+=`<div class="sect">Par cliente</div><div class="list">${lines.map(v=>{const p=BYCODE.get(String(v.code).toUpperCase())||{}; const c=S.clients.get(v.client); return `<div class="row" style="cursor:default;flex-wrap:wrap"><span class="code">${esc(v.code)}</span><span class="grow"><span class="t1">${esc(p.n||v.label||"")}</span><br><span class="t2">${esc(c?clientName(c):(v.clientName||""))} · ${fdate(v.date)} · manque ${nb(CALC.served.get(v.id).short)}</span></span><button class="btn small" data-act="ordered" data-id="${esc(v.id)}">Commandé</button></div>`;}).join("")}</div>`;
   return h;
 }
+function salonNames(){ return [...new Set([...evList().map(e=>e.nom), ...CALC.ventes.map(v=>v.salon), ...[...S.clients.values()].map(c=>c.origine)].filter(Boolean).map(x=>String(x).trim()))].sort((a,b)=>a.localeCompare(b,"fr")); }
+function cliSalons(id,c){ const set=new Set(); if(c.origine) set.add(String(c.origine).trim()); for(const v of CALC.ventes) if(v.client===id&&v.salon) set.add(String(v.salon).trim()); return set; }
 function vClientes(){
   const q=S.q, f=S.cliFilter;
   let list=q.trim()?searchClients(q,500):[...S.clients.entries()].sort((a,b)=>clientName(a[1]).localeCompare(clientName(b[1]),"fr"));
   list=list.filter(([id,c])=> f==="toutes" ? true : f==="ose" ? !!c.osec : f==="nonose" ? !c.osec : (c.profils||[]).includes(f));
+  const salCnt=new Map(); for(const [id,c] of list) for(const sn of cliSalons(id,c)) salCnt.set(sn,(salCnt.get(sn)||0)+1);
+  const sal=S.cliSalon&&salCnt.has(S.cliSalon)?S.cliSalon:""; if(sal) list=list.filter(([id,c])=>cliSalons(id,c).has(sal));
+  const salSel=salCnt.size?`<div style="display:flex;align-items:center;gap:8px;margin-top:8px"><label for="cli-salon" class="t2" style="flex:none;font-weight:700">Salon / lieu</label><select id="cli-salon" class="in" style="flex:1;${sal?"border-color:var(--btn);font-weight:700":""}"><option value="">Tous</option>${[...salCnt.keys()].sort((a,b)=>a.localeCompare(b,"fr")).map(n=>`<option value="${esc(n)}" ${sal===n?"selected":""}>${esc(n)} (${salCnt.get(n)})</option>`).join("")}</select></div>`:"";
   const chips=[["toutes","Toutes"],["ose","Sur Osé-Clat"],["nonose","Pas sur Osé-Clat"],...PROFILS.map(p=>[p,p])];
   return `<div class="search"><input id="q-cli" type="search" autocomplete="off" placeholder="Nom, prénom, ville ou téléphone…" value="${esc(q)}" aria-label="Rechercher une cliente"></div>
-  <div class="chips" role="group" aria-label="Filtrer les clientes">${chips.map(([k,l])=>`<button class="chip" data-clifilter="${esc(k)}" aria-pressed="${f===k}">${esc(l)}</button>`).join("")}</div>
+  <div class="chips" role="group" aria-label="Filtrer les clientes">${chips.map(([k,l])=>`<button class="chip" data-clifilter="${esc(k)}" aria-pressed="${f===k}">${esc(l)}</button>`).join("")}</div>${salSel}
   <div class="btns" style="margin:10px 0"><button class="btn small" data-act="newclient">+ Nouvelle cliente</button></div>
-  <p class="note">${list.length} fiche${list.length>1?"s":""}${f!=="toutes"?" sur "+S.clients.size:""}</p>
+  <p class="note">${list.length} fiche${list.length>1?"s":""}${f!=="toutes"||sal?" sur "+S.clients.size:""}${sal?" · rencontrées ou ayant acheté à « "+esc(sal)+" »":""}</p>
   <div class="list">${list.length?list.map(([id,c])=>clientRow(id,c)).join(""):`<div class="empty">Aucune cliente trouvée.</div>`}</div>`;
 }
 /* ---------- export Excel (.xlsx) ---------- */
@@ -1353,7 +1358,8 @@ function sheetClientForm(id){
   const c=id?S.clients.get(id):{};
   const f=(k,l,t="text",im="")=>`<label class="f" for="cf-${k}">${l}</label><input id="cf-${k}" class="in" type="${t}" ${im?`inputmode="${im}"`:""} value="${esc(c[k]||"")}">`;
   openSheet(`<div class="sheet-head"><h2 style="margin:0">${id?"Modifier la cliente":"Nouvelle cliente"}</h2><button class="x" data-act="close" aria-label="Fermer">×</button></div>
-  <form id="cform" data-id="${esc(id||"")}"><div class="grid2"><div>${f("nom","Nom")}</div><div>${f("prenom","Prénom")}</div></div>${f("tel","Téléphone","tel","tel")}${f("email","E-mail","email")}${f("adresse","Adresse")}<div class="grid2"><div>${f("cp","Code postal","text","numeric")}</div><div>${f("ville","Ville")}</div></div>${f("anniv","Anniversaire","date")}${f("pref","Produits préférés")}<label class="check"><input type="checkbox" id="cf-rgpd" ${c.rgpd?"checked":""}> Accepte d'être recontactée (e-mail, SMS, téléphone)</label><label class="check"><input type="checkbox" id="cf-osec" ${c.osec?"checked":""}> Fiche saisie sur l'application Osé-Clat</label>
+  <form id="cform" data-id="${esc(id||"")}"><div class="grid2"><div>${f("nom","Nom")}</div><div>${f("prenom","Prénom")}</div></div>${f("tel","Téléphone","tel","tel")}${f("email","E-mail","email")}${f("adresse","Adresse")}<div class="grid2"><div>${f("cp","Code postal","text","numeric")}</div><div>${f("ville","Ville")}</div></div>${f("anniv","Anniversaire","date")}${f("pref","Produits préférés")}${(()=>{ const ev0=evList().find(e=>e.debut<=today()&&e.fin>=today()); const dv=id?(c.origine||""):((S.view==="vendre"&&S.cart&&S.cart.salon)||(ev0?ev0.nom:""));
+    return `<label class="f" for="cf-origine">Rencontrée à (salon, marché, soirée…)</label><input id="cf-origine" class="in" list="cf-origines" value="${esc(dv)}" placeholder="Ex. : Marché de Noël de Melun"><datalist id="cf-origines">${salonNames().map(n=>`<option value="${esc(n)}">`).join("")}</datalist>`; })()}<label class="check"><input type="checkbox" id="cf-rgpd" ${c.rgpd?"checked":""}> Accepte d'être recontactée (e-mail, SMS, téléphone)</label><label class="check"><input type="checkbox" id="cf-osec" ${c.osec?"checked":""}> Fiche saisie sur l'application Osé-Clat</label>
   <label class="f">Profil (plusieurs choix possibles)</label><div class="chips" id="cf-prof">${PROFILS.map(p=>`<button type="button" class="chip" data-prof="${esc(p)}" aria-pressed="${(c.profils||[]).includes(p)}">${esc(p)}</button>`).join("")}</div>
   <label class="f" for="cf-statut">Statut</label><select id="cf-statut" class="in">${["Client","Prospect","Recrue / filleule"].map(o=>`<option ${c.statut===o?"selected":""}>${o}</option>`).join("")}</select>
   <label class="f" for="cf-obs">Notes</label><textarea id="cf-obs" class="in" rows="3">${esc(c.obs||"")}</textarea>
@@ -1685,7 +1691,8 @@ document.addEventListener("input", e=>{
   if(id==="sale-note"){ S.cart.note=e.target.value; saveDraft(); return; }
   if(id==="mf-code"){ const r=searchProducts(e.target.value,6); $("#mf-res").innerHTML=r.length&&!BYCODE.get(e.target.value.toUpperCase())?`<div class="list" style="margin-top:6px">${r.map(p=>productRow(p,"mfpick")).join("")}</div>`:""; }
 });
-document.addEventListener("change", e=>{ if(e.target.id==="stock-cat"){ S.stockCat=e.target.value; render(); return; }
+document.addEventListener("change", e=>{ if(e.target.id==="cli-salon"){ S.cliSalon=e.target.value; render(); return; }
+  if(e.target.id==="stock-cat"){ S.stockCat=e.target.value; render(); return; }
   if(e.target.id==="ck-mar"){ const id=e.target.dataset.id, c=S.team.get(id); if(c) write("equipe/"+id,{...c, marraine:e.target.value.trim()}); return; }
   if(e.target.id==="imp-file"&&e.target.files&&e.target.files[0]){ importJSON(e.target.files[0]); e.target.value=""; return; }
   if(e.target.id==="sale-statut") S.cart.statut=e.target.value;
@@ -1702,7 +1709,7 @@ document.addEventListener("submit", async e=>{
   try{
     if(f.id==="cform"){
       const g=k=>$("#cf-"+k).value.trim(); const data={};
-      for(const k of ["nom","prenom","tel","email","adresse","cp","ville","anniv","pref","obs"]){ const v=g(k); if(v) data[k]=k==="nom"?v.toUpperCase():v; }
+      for(const k of ["nom","prenom","tel","email","adresse","cp","ville","anniv","pref","obs","origine"]){ const v=g(k); if(v) data[k]=k==="nom"?v.toUpperCase():v; }
       if(!data.nom && !data.prenom){ toast("Indique au moins un nom ou un prénom."); btn.disabled=false; return; }
       data.osec=$("#cf-osec")?$("#cf-osec").checked:!!(f.dataset.id&&(S.clients.get(f.dataset.id)||{}).osec); data.profils=[...document.querySelectorAll("#cf-prof [data-prof][aria-pressed=true]")].map(b=>b.dataset.prof); data.statut=$("#cf-statut").value;
       const oldC=f.dataset.id?(S.clients.get(f.dataset.id)||{}):{};
