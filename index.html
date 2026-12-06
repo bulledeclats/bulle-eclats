@@ -412,8 +412,8 @@ function stockOf(code){ return CALC.avail.get(String(code).toUpperCase()); }
 /* ---------- valise salon ---------- */
 const valOpen=()=>!!(S.valise&&S.valise.open&&S.valise.items);
 function valSold(){ const V=S.valise, m=new Map(); if(!valOpen()) return m;
-  for(const v of CALC.ventes){ if((v.salon||"")!==V.salon||String(v.date)<V.date||v.venteType==="indirecte") continue; const k=String(v.code||"").toUpperCase(); m.set(k,(m.get(k)||0)+(Number(v.qty)||0)); }
-  for(const mv of S.mvts.values()){ if(isCadeauMvt(mv)&&(mv.salon||"")===V.salon&&String(mv.date)>=V.date){ const k=String(mv.code||"").toUpperCase(); m.set(k,(m.get(k)||0)+(Number(mv.qty)||0)); } }
+  const VK=sKey(V.salon); for(const v of CALC.ventes){ if(!v.salon||sKey(v.salon)!==VK||String(v.date)<V.date||v.venteType==="indirecte") continue; const k=String(v.code||"").toUpperCase(); m.set(k,(m.get(k)||0)+(Number(v.qty)||0)); }
+  for(const mv of S.mvts.values()){ if(isCadeauMvt(mv)&&mv.salon&&sKey(mv.salon)===VK&&String(mv.date)>=V.date){ const k=String(mv.code||"").toUpperCase(); m.set(k,(m.get(k)||0)+(Number(mv.qty)||0)); } }
   return m; }
 function valLeft(code){ if(!valOpen()) return null; const k=String(code).toUpperCase(); const n=Number(S.valise.items[k]||0); if(!n) return null; return Math.max(0,n-(valSold().get(k)||0)); }
 function valTag(code){ const l=valLeft(code); if(l==null) return ""; return `<span class="tag ${l>0?"neu":""}">🧳 ${l>0?l+" dans la valise":"valise vide"}</span>`; }
@@ -551,21 +551,29 @@ document.addEventListener("click", e=>{ const m=$("#menu"); if(!m||m.hidden) ret
 window.addEventListener("offline",()=>{ const s=$("#sync"); if(s) s.textContent="Hors ligne"; toast("Plus de réseau : tes bons en cours restent gardés sur le téléphone."); });
 window.addEventListener("online",()=>{ const s=$("#sync"); if(s) s.textContent="À jour"; toast("Réseau revenu."); setTimeout(flushPending,800); });
 document.addEventListener("keydown", e=>{ if(e.key==="Escape" && !$("#menu").hidden){ toggleMenu(false); $("#menubtn").focus(); } });
-function bilanSalon(nom){
-  const vs=CALC.ventes.filter(v=>(v.salon||"")===nom); const ord=CALC.orders.filter(o=>o.lines.some(v=>(v.salon||"")===nom));
+const sKey=n=>norm(n).replace(/[^a-z0-9 ]/g," ").replace(/\b(de|du|des|la|le|les|d|l)\b/g," ").replace(/\s+/g," ").trim();
+function salonGroups(){ const g=new Map(); const add=(n,w)=>{ if(!n||!String(n).trim()) return; const k=sKey(n); const e=g.get(k)||{k,names:new Map(),n:0}; e.names.set(String(n).trim(),(e.names.get(String(n).trim())||0)+w); g.set(k,e); };
+  for(const v of CALC.ventes) add(v.salon,1); for(const e of evList()) add(e.nom,0.5);
+  for(const e of g.values()) e.label=[...e.names.entries()].sort((a,b)=>b[1]-a[1])[0][0]; return g; }
+function salonDates(nom){ const K=sKey(nom); const ev=evList().filter(e=>sKey(e.nom)===K); const ds=CALC.ventes.filter(v=>sKey(v.salon)===K).map(v=>v.date).filter(Boolean).sort();
+  const deb=[...ev.map(e=>e.debut),ds[0]].filter(Boolean).sort()[0], fin=[...ev.map(e=>e.fin),ds[ds.length-1]].filter(Boolean).sort().pop(); return deb?{deb,fin:fin||deb}:null; }
+function salonDays(nom){ const K=sKey(nom), days=new Set(); for(const e of evList()) if(sKey(e.nom)===K){ let d=e.debut; for(let i=0;i<10&&d<=(e.fin||e.debut);i++){ days.add(d); d=addDays(d,1); } } for(const v of CALC.ventes) if(v.salon&&sKey(v.salon)===K&&v.date) days.add(v.date); return days; }
+function salonOrphans(nom){ const days=salonDays(nom); if(!days.size) return []; return CALC.orders.filter(o=>days.has(o.date)&&o.lines.every(v=>!String(v.salon||"").trim())); }
+function bilanSalon(nom){ const K=sKey(nom);
+  const vs=CALC.ventes.filter(v=>sKey(v.salon)===K&&String(v.salon||"").trim()); const ord=CALC.orders.filter(o=>o.lines.some(v=>sKey(v.salon)===K&&String(v.salon||"").trim()));
   const ca=vs.reduce((t,v)=>t+(Number(v.qty)||0)*(Number(v.pu)||0),0), gain=vs.reduce((t,v)=>t+(gainOf(v)||0),0), pts=vs.reduce((t,v)=>t+ptsOf(v),0), pcs=vs.reduce((t,v)=>t+(Number(v.qty)||0),0);
   const du=ord.filter(o=>!o.paye).reduce((t,o)=>t+Math.max(0,o.total-orderMeta(o).acompte),0);
-  const nouv=[...S.clients.values()].filter(c=>c.origine===nom).length;
+  const nouv=[...S.clients.values()].filter(c=>c.origine&&sKey(c.origine)===K).length;
   const agg=new Map(); for(const v of vs){ const k=String(v.code||"").toUpperCase(); agg.set(k,(agg.get(k)||0)+(Number(v.qty)||0)); }
   const top=[...agg.entries()].sort((a,b)=>b[1]-a[1]);
   const aCmd=ord.filter(o=>o.etape===0).length, aLiv=ord.filter(o=>o.etape<4).length;
   const isInd=o=>o.lines.some(v=>v.venteType==="indirecte"); const od=ord.filter(o=>!isInd(o)), oi=ord.filter(isInd);
-  const caD=od.reduce((t,o)=>t+o.lines.filter(v=>(v.salon||"")===nom).reduce((a,v)=>a+(Number(v.qty)||0)*(Number(v.pu)||0),0),0), caI=ca-caD;
-  const cad=[...S.mvts.values()].filter(m=>isCadeauMvt(m)&&(m.salon||"")===nom); const cadeaux=cad.reduce((t,m)=>t+(Number(m.qty)||0)*((BYCODE.get(String(m.code||"").toUpperCase())||{}).pa||0),0);
+  const caD=od.reduce((t,o)=>t+o.lines.filter(v=>sKey(v.salon)===K).reduce((a,v)=>a+(Number(v.qty)||0)*(Number(v.pu)||0),0),0), caI=ca-caD;
+  const cad=[...S.mvts.values()].filter(m=>isCadeauMvt(m)&&m.salon&&sKey(m.salon)===K); const cadeaux=cad.reduce((t,m)=>t+(Number(m.qty)||0)*((BYCODE.get(String(m.code||"").toUpperCase())||{}).pa||0),0);
   return {nom, ca, gain, cadeaux, nCad:cad.reduce((t,m)=>t+(Number(m.qty)||0),0), pts, pcs, n:ord.length, nD:od.length, nI:oi.length, caD, caI, du, nouv, top, aCmd, aLiv, panier:ord.length?ca/ord.length:0, dates:[...new Set(vs.map(v=>v.date))].sort()};
 }
 function sheetBilan(nom){
-  const names=[...new Set([...CALC.ventes.map(v=>v.salon).filter(Boolean)])];
+  const groups=[...salonGroups().values()].filter(g=>CALC.ventes.some(v=>v.salon&&sKey(v.salon)===g.k)); const names=groups.map(g=>g.label);
   if(!nom){ openSheet(`<div class="sheet-head"><h2 style="margin:0">Bilan de salon</h2><button class="x" data-act="close" aria-label="Fermer">×</button></div>${names.length?`<p class="note">Choisis le salon :</p><div class="list">${names.map(n=>`<button class="row" data-act="bilan" data-nom="${esc(n)}"><span class="grow"><span class="t1">${esc(n)}</span></span></button>`).join("")}</div>`:`<div class="card empty">Aucune vente enregistrée avec un salon pour l'instant. Remplis « Salon ou lieu de la vente » dans tes bons de commande.</div>`}`); return; }
   const b=bilanSalon(nom);
   const txt=`Bilan ${b.nom}${b.dates.length?" ("+b.dates.map(fdate).join(", ")+")":""}
@@ -577,7 +585,12 @@ Nouvelles clientes : ${b.nouv}
 Reste à encaisser : ${eur(b.du)}
 Produits vendus :
 ${b.top.map(([k,q])=>"- "+q+" × "+((BYCODE.get(k)||{}).n||k)+" ("+k+")").join("\n")}`;
+  const orph=salonOrphans(nom); const gr=salonGroups().get(sKey(nom)); const variants=gr?[...gr.names.keys()].filter(n=>CALC.ventes.some(v=>(v.salon||"").trim()===n)):[];
   openSheet(`<div class="sheet-head"><div><h2 style="margin:0">Bilan du salon</h2><div class="t2">${esc(b.nom)}</div></div><button class="x" data-act="close" aria-label="Fermer">×</button></div>
+  ${variants.length>1?`<p class="note">Regroupe les commandes saisies sous : ${variants.map(v=>"« "+esc(v)+" »").join(", ")}.</p>`:""}
+  ${orph.length?`<div class="card" style="border:2px solid var(--or)"><div class="t1">⚠️ ${orph.length} commande${orph.length>1?"s":""} du même jour sans salon</div><p class="note" style="margin:4px 0 8px">Enregistrée${orph.length>1?"s":""} pendant les dates du salon mais sans le champ « Salon ou lieu ». Rattache celles qui ont été prises au salon pour qu'elles comptent dans ce bilan.</p>
+  <div class="list" style="margin:0">${orph.map(o=>`<div class="row" style="cursor:default"><span class="grow"><span class="t1">${esc(clientName(S.clients.get(o.client)||{}))}</span><br><span class="t2">${fdate(o.date)} · ${eur(o.total)}</span></span><button class="btn small sec" data-act="rattach" data-key="${esc(o.key)}" data-nom="${esc(nom)}">Rattacher</button></div>`).join("")}</div>
+  ${orph.length>1?`<button class="btn small" style="margin-top:8px" data-act="rattachall" data-nom="${esc(nom)}">Tout rattacher à ce salon</button>`:""}</div>`:""}
   ${b.n?`<div class="tiles">${b.cadeaux?`<div class="tile"><b class="money">${eur(b.cadeaux)}</b><span>Cadeaux offerts · ${b.nCad} produit${b.nCad>1?"s":""}</span></div><div class="tile"><b class="money">${eur(b.gain-b.cadeaux)}</b><span>Gain net (après cadeaux)</span></div>`:""}<div class="tile"><b class="money">${eur(b.caD)}</b><span>Ventes directes · ${b.nD} bon${b.nD>1?"s":""}</span></div><div class="tile"><b class="money">${eur(b.caI)}</b><span>Commandes indirectes · ${b.nI} bon${b.nI>1?"s":""}</span></div><div class="tile"><b class="money">${eur(b.ca)}</b><span>Chiffre d'affaires total</span></div><div class="tile gain"><b class="money">${eur(b.gain)}</b><span>Gain</span></div><div class="tile"><b>${b.n}</b><span>Commandes · panier moyen ${eur(b.panier)}</span></div><div class="tile"><b>${b.nouv}</b><span>Nouvelles clientes</span></div><div class="tile"><b>${nb(b.pts)}</b><span>Points</span></div><div class="tile ${b.du?"alert":""}"><b class="money">${eur(b.du)}</b><span>Reste à encaisser</span></div></div>
   ${b.aCmd||b.aLiv?`<p class="note">${b.aCmd?b.aCmd+" commande(s) à passer chez Chogan. ":""}${b.aLiv?b.aLiv+" commande(s) pas encore livrée(s).":""} <button class="btn small ghost" data-go="suivi">Voir le suivi</button></p>`:""}
   <div class="sect">Produits vendus</div><div class="list">${b.top.map(([k,q])=>{const p=BYCODE.get(k)||{}; return `<div class="row" style="cursor:default"><span class="code">${esc(k)}</span><span class="grow"><span class="t1">${esc(p.n||k)}</span><br><span class="t2">${esc(p.eq||p.k||"")}</span></span><b>× ${nb(q)}</b></div>`;}).join("")}</div>
@@ -1137,7 +1150,7 @@ function detailsHtml(C,c,tot){
   const dom=isDom(C.livraison);
   return `<div class="card"><div class="sect" style="margin-top:0">3. Détails du bon</div>
   <div class="grid2"><div><label class="f" for="sale-date">Date</label><input id="sale-date" class="in" type="date" value="${C.date}"></div><div><label class="f" for="sale-statut">Statut</label><select id="sale-statut" class="in">${[...new Set(["En cours",C.statut,"Livré"])].filter(Boolean).map(s=>`<option ${s===C.statut?"selected":""}>${s}</option>`).join("")}</select></div></div>
-  <label class="f" for="sale-salon">Salon ou lieu de la vente</label><input id="sale-salon" class="in" list="sale-salons" value="${esc(C.salon)}" placeholder="Ex. : Marché de Noël de Champeaux"><datalist id="sale-salons">${opts.map(o=>`<option value="${esc(o)}">`).join("")}</datalist>
+  <label class="f" for="sale-salon">Salon ou lieu de la vente</label><input id="sale-salon" class="in" list="sale-salons" value="${esc(C.salon)}" placeholder="Ex. : Marché de Noël de Champeaux"><datalist id="sale-salons">${opts.map(o=>`<option value="${esc(o)}">`).join("")}</datalist>${!String(C.salon||"").trim()?(()=>{ const evT=evList().filter(e=>e.debut<=C.date&&e.fin>=C.date); return evT.length?`<div class="btns" style="margin-top:6px">${evT.map(e=>`<button type="button" class="btn small sec" data-act="setsalon" data-nom="${esc(e.nom)}">📍 Vente au « ${esc(e.nom)} » ?</button>`).join("")}</div>`:""; })():""}
   <div class="chips" role="group" aria-label="Type de vente" style="margin-top:8px">${[["directe","Vente directe (emportée sur place)"],["indirecte","Commande indirecte (à livrer / après le salon)"]].map(([k,l])=>`<button type="button" class="chip" data-vtype="${k}" aria-pressed="${(C.venteType||"directe")===k}">${l}</button>`).join("")}</div>
   <label class="f" for="sale-livr">Livraison</label><select id="sale-livr" class="in">${[...new Set([...LIVR,C.livraison])].filter(Boolean).map(o=>`<option ${o===C.livraison?"selected":""}>${o}</option>`).join("")}</select>
   ${portPaye(C.livraison)?`<label class="f" for="sale-port">Frais de port facturés à la cliente (€)</label><input id="sale-port" class="in" inputmode="decimal" value="${esc(C.port||"")}" placeholder="Ex. : 6,90"><p class="note">Ils s'ajoutent au total à payer et au récap.</p>`:""}
@@ -1481,6 +1494,9 @@ document.addEventListener("click", async e=>{
   if(act==="eedel"){ if(a.dataset.confirm!=="1"){ a.dataset.confirm="1"; a.textContent="Supprimer ?"; return; } const cid=((a.dataset.col==="echantillons"?S.ech:S.envies).get(a.dataset.eid)||{}).client; a.disabled=true; try{ await S.db.doc(a.dataset.col+"/"+a.dataset.eid).delete(); toast("Supprimé."); if(document.querySelector(".sheet")&&cid) setTimeout(()=>sheetClient(cid),200); }catch(err){ a.disabled=false; } return; }
   if(act==="goto"){ S.view=a.dataset.v; if(a.dataset.stf){ S.stockFilter=a.dataset.stf; S.q=""; } if(a.dataset.sf) S.suiviFilter=a.dataset.sf; if(a.dataset.day) S.relDay=a.dataset.day; render(); window.scrollTo(0,0); return; }
   if(act==="bonpdf"){ bonPDF(a.dataset.key, a); return; }
+  if(act==="setsalon"){ S.cart.salon=a.dataset.nom; saveDraft(); render(); return; }
+  if(act==="rattach"||act==="rattachall"){ const nom=a.dataset.nom; const list=act==="rattachall"?salonOrphans(nom):CALC.orders.filter(o=>o.key===a.dataset.key); a.disabled=true;
+    try{ for(const o of list) for(const v of o.lines) await write("ventes/"+v.id,{salon:nom},true); toast(list.length+" commande"+(list.length>1?"s":"")+" rattachée"+(list.length>1?"s":"")+" au salon."); setTimeout(()=>sheetBilan(nom),250); }catch(err){ a.disabled=false; toast("Impossible pour le moment, réessaie."); } return; }
   if(act==="suivipdfmenu"){ sheetSuiviPDF(); return; }
   if(act==="suivipdf"){ suiviPDF(a.dataset.k, a); return; }
   if(act==="steq"){ const id=a.dataset.id, c=S.team.get(id); if(!c||stEq(c)===a.dataset.s) return; const st=a.dataset.s;
