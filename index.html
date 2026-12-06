@@ -1847,7 +1847,12 @@ document.addEventListener("submit", async e=>{
 /* ---------- données ---------- */
 applyBrand(); render();
 (async ()=>{
-  const timer=setTimeout(()=>{ if(Object.keys(S.loaded).length<4) $("#sync").textContent="Données injoignables pour l'instant…"; },10000);
+  const setSync=()=>{ const el=$("#sync"); if(!el||S.syncErr) return;
+    if(navigator.onLine===false){ el.textContent="Hors connexion · enregistré sur ton téléphone"; return; }
+    if(Object.keys(S.loaded).length>=4) el.textContent="À jour";
+    else if(S.syncSlow) el.textContent="Synchronisation en cours…"; };
+  window.addEventListener("online",setSync); window.addEventListener("offline",setSync);
+  const timer=setTimeout(()=>{ S.syncSlow=true; setSync(); },10000);
   const db = window.claude ? await window.claude.use("db") : (window.fbDb ? await window.fbDb() : null);
   if(!db){ clearTimeout(timer); $("#sync").textContent="Hors connexion · lecture seule"; S.readOnly=true; render(); return; }
   S.db=db;
@@ -1868,13 +1873,18 @@ applyBrand(); render();
   db.collection("memo").onSnapshot(q=>{ S.memo=new Map(q.docs.map(d=>[d.id,d.data()])); render(); }, ()=>{});
   db.collection("produits").onSnapshot(q=>{ S.produits=new Map(q.docs.map(d=>[d.id.toUpperCase(),d.data()])); applyProduits(); compute(); render(); }, ()=>{});
   for (const col of ["stock","clients","ventes","mvts"]){
-    db.collection(col).onSnapshot(snap=>{
+    const ref=db.collection(col), onErr=err=>{ S.syncErr=true; $("#sync").textContent= err.code==="revoked" ? "Accès retiré" : "Connexion perdue"; };
+    const onSnap=snap=>{
+      const fresh=!snap.metadata?.fromCache;
+      if(snap.docChanges && snap.docChanges().length===0 && S[col+"_ok"]){ if(fresh){ S.loaded[col]=true; S.syncErr=false; } setSync(); return; }
+      S[col+"_ok"]=true;
       const m=new Map(); for(const d of snap.docs) m.set(col==="stock"?d.id.toUpperCase():d.id, d.data());
       if(col==="clients"){ const pend=getPending(); for(const [id,c] of Object.entries(pend)){ if(!m.has(id)) m.set(id,{...c,_pending:true}); } }
-      S[col]=m; if(!snap.metadata.fromCache) S.loaded[col]=true;
-      if(Object.keys(S.loaded).length===4){ clearTimeout(timer); $("#sync").textContent="À jour"; }
-      compute(); render();
-    }, err=>{ $("#sync").textContent= err.code==="revoked" ? "Accès retiré" : "Connexion perdue"; });
+      S[col]=m; if(fresh){ S.loaded[col]=true; S.syncErr=false; }
+      if(Object.keys(S.loaded).length===4) clearTimeout(timer);
+      setSync(); compute(); render();
+    };
+    if(window.fbDb && !window.claude) ref.onSnapshot({includeMetadataChanges:true}, onSnap, onErr); else ref.onSnapshot(onSnap, onErr);
   }
 })();
 </script>
