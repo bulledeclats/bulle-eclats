@@ -252,7 +252,7 @@ function saveDraft(){ try{ const C=S.cart; if(C && (C.client||C.lines.length)) l
 function loadDraft(){ try{ const d=JSON.parse(localStorage.getItem("be-draft")||"null"); if(d && Array.isArray(d.lines) && (d.client||d.lines.length)) return {...newCart(),...d,restored:true}; }catch(e){} return null; }
 function newCart(){ const d=today(); let sal=""; try{ sal=salonToday(); }catch(_e){ const e=EV_SEED.find(([,e])=>e.debut<=d&&d<=e.fin); sal=e?e[1].nom:""; } try{ const l=JSON.parse(localStorage.getItem("be-salon")||"null"); if(l&&l.d===d&&l.s) sal=l.s; }catch(e){} return {client:null, lines:[], date:d, statut:"En cours", salon:sal, livraison:LIVR[0], paiement:PAIE[0], acompte:"", note:"", rgpd:null}; }
 const PROFILS=["Parfums","Cosmétiques","Maquillage","Produits ménagers","Compléments","Maison & ambiance","Recrutement"];
-const S = { team:new Map(), ptsMois:new Map(), coffrets:new Map(), orders:new Map(), fidCfg:{n:10, cadeau:"un cadeau au choix", start:""}, events:new Map(), ech:new Map(), envies:new Map(), valise:null, evSeeded:null, obj:{clientes:5,commandes:20,recrues:3}, cfg:{start:APP.start,j1:15,j2:60}, calMonth:today().slice(0,7), relDay:today(), cliFilter:"toutes", stock:new Map(), produits:new Map(), memo:new Map(), q4:"", clients:new Map(), ventes:new Map(), mvts:new Map(), loaded:{}, db:null, view:"accueil", q:"", stockFilter:"tous", suiviFilter:"cours", bestP:"tout", bestT:"tout", cart:loadDraft()||newCart(), readOnly:false };
+const S = { team:new Map(), ptsMois:new Map(), coffrets:new Map(), orders:new Map(), fidCfg:{n:10, cadeau:"un cadeau au choix", start:""}, events:new Map(), ech:new Map(), envies:new Map(), valise:null, mallette:null, evSeeded:null, obj:{clientes:5,commandes:20,recrues:3}, cfg:{start:APP.start,j1:15,j2:60}, calMonth:today().slice(0,7), relDay:today(), cliFilter:"toutes", stock:new Map(), produits:new Map(), memo:new Map(), q4:"", clients:new Map(), ventes:new Map(), mvts:new Map(), loaded:{}, db:null, view:"accueil", q:"", stockFilter:"tous", suiviFilter:"cours", bestP:"tout", bestT:"tout", cart:loadDraft()||newCart(), readOnly:false };
 const $ = s => document.querySelector(s);
 const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
 const norm = s => String(s ?? "").normalize("NFD").replace(/[̀-ͯ]/g,"").toLowerCase().replace(/[’'`]/g," ").replace(/\s+/g," ").trim();
@@ -409,38 +409,51 @@ function gainOf(v){
   return (Number(v.qty)||0)*((Number(v.pu)||0)-pa);
 }
 function stockOf(code){ return CALC.avail.get(String(code).toUpperCase()); }
-/* ---------- valise salon ---------- */
-const valOpen=()=>!!(S.valise&&S.valise.open&&S.valise.items);
-function valSold(){ const V=S.valise, m=new Map(); if(!valOpen()) return m;
-  const VK=sKey(V.salon); for(const v of CALC.ventes){ if(!v.salon||sKey(v.salon)!==VK||String(v.date)<V.date||v.venteType==="indirecte") continue; const k=String(v.code||"").toUpperCase(); m.set(k,(m.get(k)||0)+(Number(v.qty)||0)); }
-  for(const mv of S.mvts.values()){ if(isCadeauMvt(mv)&&mv.salon&&sKey(mv.salon)===VK&&String(mv.date)>=V.date){ const k=String(mv.code||"").toUpperCase(); m.set(k,(m.get(k)||0)+(Number(mv.qty)||0)); } }
+/* ---------- ma mallette salon ---------- */
+const MAL_ET=["Haut · plateaux","Étage 2","Étage 3","Bas · grand compartiment"];
+const malEt=()=>{ const e=(S.mallette&&S.mallette.etages)||[]; return MAL_ET.map((d,i)=>String(e[i]||"").trim()||d); };
+function malDefEt(p){ const c=catOf(p); return c==="Maquillage"?0:c==="Soins visage & corps"?1:(c==="Parfums"||c==="Recharges & étuis")?3:2; }
+const malItems=()=>{ const it=(S.mallette&&S.mallette.items)||{}; const o={}; for(const [k,v] of Object.entries(it)) if(v&&Number(v.q)>0&&BYCODE.get(k)) o[k]=v; return o; };
+const valOpen=()=>Object.keys(malItems()).length>0;
+const malAfter=(r,ts)=>String(r.created||r.date||"")>String(ts||"");
+function malOut(){ const M=S.mallette, it=malItems(), m=new Map(); if(!M) return m;
+  for(const v of CALC.ventes){ if(!String(v.salon||"").trim()||v.venteType==="indirecte") continue; const k=String(v.code||"").toUpperCase(); if(!it[k]||!malAfter(v,it[k].ts)) continue; m.set(k,(m.get(k)||0)+(Number(v.qty)||0)); }
+  for(const mv of S.mvts.values()){ if(!isCadeauMvt(mv)||!mv.salon) continue; const k=String(mv.code||"").toUpperCase(); if(!it[k]||!malAfter(mv,it[k].ts)) continue; m.set(k,(m.get(k)||0)+(Number(mv.qty)||0)); }
   return m; }
-function valLeft(code){ if(!valOpen()) return null; const k=String(code).toUpperCase(); const n=Number(S.valise.items[k]||0); if(!n) return null; return Math.max(0,n-(valSold().get(k)||0)); }
-function valTag(code){ const l=valLeft(code); if(l==null) return ""; return `<span class="tag ${l>0?"neu":""}">🧳 ${l>0?l+" dans la valise":"valise vide"}</span>`; }
-function vValise(h){ const V=S.valise;
-  if(!valOpen()){ const ev=evList().filter(e=>e.fin>=today()).sort((a,b)=>a.debut.localeCompare(b.debut))[0];
-    return h+`<div class="card"><div class="t1" style="font-size:17px">🧳 Ma valise salon</div><p class="note">Avant un marché ou un salon, note ce que tu emportes. Sur place, tu vois en un coup d'œil ce qui te reste à vendre en direct : chaque vente directe du salon et chaque cadeau offert est déduit de la valise.</p>
-    <form id="valform"><label class="f" for="va-salon">Salon ou marché</label><input id="va-salon" class="in" list="va-salons" value="${esc(ev?ev.nom:"")}" placeholder="Ex. : Marché de Noël" required><datalist id="va-salons">${[...new Set(evList().map(e=>e.nom))].map(n=>`<option value="${esc(n)}">`).join("")}</datalist>
-    <label class="f" for="va-date">Date de début</label><input id="va-date" class="in" type="date" value="${ev&&ev.debut>=today()?ev.debut:today()}">
-    <button class="btn" style="width:100%;margin-top:12px" type="submit">Préparer ma valise</button></form></div>
-    ${V&&V.salon&&!V.open?`<p class="note">Dernière valise : ${esc(V.salon)} (${fdate(V.date)}).</p>`:""}`; }
-  const sold=valSold(); const ks=Object.keys(V.items).filter(k=>Number(V.items[k])>0&&BYCODE.get(k)).sort((a,b)=>BYCODE.get(a).g.localeCompare(BYCODE.get(b).g)||a.localeCompare(b));
-  const q=norm(S.q); const list=ks.filter(k=>{ if(!q) return true; const p=BYCODE.get(k); return q.split(" ").every(w=>norm(p.c+" "+p.n+" "+p.eq).includes(w)); });
-  const tot=ks.reduce((t,k)=>t+Number(V.items[k]),0), vend=ks.reduce((t,k)=>t+Math.min(Number(V.items[k]),sold.get(k)||0),0);
-  const left=k=>Math.max(0,Number(V.items[k])-(sold.get(k)||0));
-  const ca=CALC.ventes.filter(v=>(v.salon||"")===V.salon&&String(v.date)>=V.date&&v.venteType!=="indirecte").reduce((t,v)=>t+(Number(v.qty)||0)*(Number(v.pu)||0),0);
-  return h+`<div class="card" style="border:2px solid var(--bord)"><div class="t1" style="font-size:17px">🧳 Valise : ${esc(V.salon)}</div><p class="note" style="margin:4px 0 8px">Depuis le ${fdate(V.date)} · ventes directes de ce salon : ${eur(ca)}</p>
-  <div class="tiles"><div class="tile"><b>${tot-vend}</b><span>Produits restants</span></div><div class="tile"><b>${vend}</b><span>Vendus ou offerts / ${tot}</span></div></div>
-  <div class="btns" style="margin-top:10px"><button class="btn small sec" data-act="valpack">Ajouter / ajuster</button><button class="btn small ghost" data-act="valclose">Fin du salon : vider la valise</button></div></div>
-  <p class="note">Les ventes faites avec ce salon en « vente directe » sont déduites automatiquement. Pense à choisir le salon dans le bon de commande.</p>
-  ${list.length?`<div class="list">${list.map(k=>{ const p=BYCODE.get(k), l=left(k), n=Number(V.items[k]); return `<button class="row" data-act="product" data-code="${esc(k)}" style="${l?"":"opacity:.55"}"><span class="code">${esc(k)}</span><span class="grow"><span class="t1">${esc(p.n)}</span><br><span class="t2">${esc(p.eq||p.k)}</span></span><span class="right"><span class="pill ${l>1?"p-ok":l===1?"p-bas":"p-none"}">${l} / ${n}</span><br><span class="t2 money">${p.pv!=null?eur(p.pv):""}</span></span></button>`; }).join("")}</div>`:`<div class="card empty">${ks.length?"Aucun produit ne correspond.":"Ta valise est vide : appuie sur « Ajouter / ajuster »."}</div>`}`; }
-function sheetValPack(){ const V=S.valise; const cur=V&&V.items||{}; const codes=[...CALC.avail.entries()].filter(([k,a])=>(a>0||cur[k])&&BYCODE.get(k)).map(([k])=>k).sort((a,b)=>BYCODE.get(a).g.localeCompare(BYCODE.get(b).g)||a.localeCompare(b));
-  openSheet(`<div class="sheet-head"><h2 style="margin:0">Remplir ma valise</h2><button class="x" data-act="close" aria-label="Fermer">×</button></div>
-  <p class="note">Indique combien tu emportes de chaque produit (au maximum ton stock disponible). Ton stock total ne change pas : la valise sert à savoir ce que tu as sur place.</p>
+function malState(){ const it=malItems(), out=malOut(), r=[];
+  for(const [k,v] of Object.entries(it)){ const q=Number(v.q), avail=Math.max(0,CALC.avail.get(k)||0), c=Math.min(avail,Math.max(0,Math.min(q,Number(v.c??q))-(out.get(k)||0))); const res=Math.max(0,avail-c);
+    r.push({k,p:BYCODE.get(k),q,c,e:Math.min(3,Math.max(0,Number(v.e??malDefEt(BYCODE.get(k))))),manque:q-c,res,prend:Math.min(q-c,res)}); }
+  return r.sort((a,b)=>a.e-b.e||a.p.g.localeCompare(b.p.g)||a.k.localeCompare(b.k)); }
+function valLeft(code){ const k=String(code).toUpperCase(); const s=malState().find(x=>x.k===k); return s?s:null; }
+function valTag(code){ const s=valLeft(code); if(!s) return ""; return `<span class="tag ${s.c>0?"neu":""}">🧳 ${s.c}/${s.q} · ${esc(malEt()[s.e])}</span>`; }
+function malRefillText(st){ const ET=malEt(); const l=st.filter(x=>x.manque>0); return "À remettre dans la mallette :\n"+ET.map((n,i)=>{ const g=l.filter(x=>x.e===i&&x.prend>0); return g.length?n+"\n"+g.map(x=>"- "+x.prend+" × "+x.p.n+" ("+x.k+")").join("\n"):""; }).filter(Boolean).join("\n")+(l.some(x=>x.prend<x.manque)?"\n\nÀ commander (réserve vide) :\n"+l.filter(x=>x.prend<x.manque).map(x=>"- "+(x.manque-x.prend)+" × "+x.p.n+" ("+x.k+")").join("\n"):""); }
+function vValise(h){ const st=malState(), ET=malEt();
+  if(!st.length) return h+`<div class="card"><div class="t1" style="font-size:17px">🧳 Ma mallette salon</div><p class="note">Ta mallette contient toujours les mêmes produits, rangés par étage. Indique une fois pour toutes combien tu veux de chaque produit et à quel étage.</p><p class="note">Pendant un salon, chaque vente directe (avec un salon dans le bon) et chaque cadeau offert sort de la mallette. À la maison, l'appli te donne la liste exacte des produits à remettre, en les prenant dans ta réserve.</p>
+    <button class="btn" style="width:100%;margin-top:8px" data-act="valpack">Composer ma mallette</button></div>`;
+  const q=norm(S.q), match=x=>!q||q.split(" ").every(w=>norm(x.k+" "+x.p.n+" "+(x.p.eq||"")).includes(w));
+  const tot=st.reduce((t,x)=>t+x.q,0), dedans=st.reduce((t,x)=>t+x.c,0), manq=st.filter(x=>x.manque>0), cmd=manq.filter(x=>x.prend<x.manque);
+  const refill=manq.length?`<div class="card" style="border:2px solid var(--or)"><div class="t1">🔄 À recompléter : ${manq.reduce((t,x)=>t+x.manque,0)} produit${manq.reduce((t,x)=>t+x.manque,0)>1?"s":""}</div>
+    <p class="note" style="margin:4px 0 8px">Sortis de la mallette pendant tes salons. Prends-les dans ta réserve, puis valide.</p>
+    <div class="list" style="margin:0">${manq.map(x=>`<div class="row" style="cursor:default"><span class="code">${esc(x.k)}</span><span class="grow"><span class="t1">${esc(x.p.n)}</span><br><span class="t2">${esc(ET[x.e])} · ${x.prend?`prendre ${x.prend} dans la réserve`:""}${x.prend&&x.prend<x.manque?" · ":""}${x.prend<x.manque?`<b style="color:var(--rouge,#b3261e)">${x.manque-x.prend} à commander</b>`:""}</span></span><b>+${x.manque}</b></div>`).join("")}</div>
+    <textarea id="recap-txt" class="in" rows="4" readonly style="position:absolute;left:-9999px">${esc(malRefillText(st))}</textarea>
+    <div class="btns" style="margin-top:10px">${manq.some(x=>x.prend>0)?`<button class="btn small" data-act="malrefill">✓ J'ai recomplété la mallette</button>`:""}${cmd.length?`<button class="btn small sec" data-act="malmemo">Ajouter au mémo (${cmd.length})</button>`:""}<button class="btn small ghost" data-act="copyrecap">Copier la liste</button></div></div>`:`<div class="card"><div class="t1">✓ Ta mallette est complète</div></div>`;
+  return h+`<div class="card" style="border:2px solid var(--bord)"><div class="t1" style="font-size:17px">🧳 Ma mallette salon</div>
+  <div class="tiles" style="margin-top:8px"><div class="tile"><b>${dedans}</b><span>Produits dedans / ${tot}</span></div><div class="tile"><b>${manq.reduce((t,x)=>t+x.manque,0)}</b><span>À recompléter</span></div></div>
+  <div class="btns" style="margin-top:10px"><button class="btn small sec" data-act="valpack">Modifier le contenu</button><button class="btn small ghost" data-act="maletages">Noms des étages</button></div></div>
+  ${refill}
+  <p class="note">Ton stock total inclut la mallette : la « réserve », c'est ton stock moins ce qui est dans la mallette.</p>
+  ${ET.map((n,i)=>{ const g=st.filter(x=>x.e===i&&match(x)); return g.length?`<div class="sect">${esc(n)} · ${g.reduce((t,x)=>t+x.c,0)} produit${g.reduce((t,x)=>t+x.c,0)>1?"s":""}</div><div class="list">${g.map(x=>`<button class="row" data-act="product" data-code="${esc(x.k)}" style="${x.c?"":"opacity:.55"}"><span class="code">${esc(x.k)}</span><span class="grow"><span class="t1">${esc(x.p.n)}</span><br><span class="t2">${esc(x.p.eq||x.p.k)} · réserve : ${x.res}</span></span><span class="right"><span class="pill ${x.c>=x.q?"p-ok":x.c?"p-bas":"p-none"}">${x.c} / ${x.q}</span><br><span class="t2 money">${x.p.pv!=null?eur(x.p.pv):""}</span></span></button>`).join("")}</div>`:""; }).join("")}`; }
+function sheetValPack(){ const it=(S.mallette&&S.mallette.items)||{}, ET=malEt(); const codes=[...new Set([...[...CALC.avail.entries()].filter(([k,a])=>a>0).map(([k])=>k),...Object.keys(it)])].filter(k=>BYCODE.get(k))
+    .sort((a,b)=>(Number(it[b]?.q)>0)-(Number(it[a]?.q)>0)||malDefEt(BYCODE.get(a))-malDefEt(BYCODE.get(b))||BYCODE.get(a).g.localeCompare(BYCODE.get(b).g)||a.localeCompare(b));
+  openSheet(`<div class="sheet-head"><h2 style="margin:0">Composer ma mallette</h2><button class="x" data-act="close" aria-label="Fermer">×</button></div>
+  <p class="note">Pour chaque produit : combien tu veux en avoir dans la mallette, et à quel étage. Laisse 0 pour ceux qui restent dans la réserve. Ton stock total ne change pas.</p>
   <div class="search"><input id="vp-q" type="search" placeholder="Filtrer…" aria-label="Filtrer les produits"></div>
-  <div class="btns" style="margin:8px 0"><button class="btn small ghost" type="button" data-act="valall">Tout mon stock dispo</button><button class="btn small ghost" type="button" data-act="valnone">Tout à zéro</button></div>
-  <form id="vpform"><div class="list" id="vp-list">${codes.map(k=>{ const p=BYCODE.get(k), a=CALC.avail.get(k)||0; return `<div class="row vp-row" data-s="${esc(norm(k+" "+p.n+" "+(p.eq||"")))}" style="cursor:default"><span class="code">${esc(k)}</span><span class="grow"><span class="t1">${esc(p.n)}</span><br><span class="t2">${a} en stock</span></span><input class="in vp-in" type="number" min="0" max="${Math.max(a,Number(cur[k]||0))}" step="1" inputmode="numeric" data-code="${esc(k)}" data-max="${a}" value="${Number(cur[k]||0)}" style="width:72px;text-align:center" aria-label="Quantité emportée ${esc(p.n)}"></div>`; }).join("")||`<div class="empty">Aucun produit disponible en stock.</div>`}</div>
-  <button class="btn" style="width:100%;margin-top:12px;position:sticky;bottom:0" type="submit">Enregistrer ma valise</button></form>`); }
+  <form id="vpform"><div class="list" id="vp-list">${codes.map(k=>{ const p=BYCODE.get(k), a=Math.max(0,CALC.avail.get(k)||0), v=it[k]||{}, e=Number(v.e??malDefEt(p)); return `<div class="row vp-row" data-s="${esc(norm(k+" "+p.n+" "+(p.eq||"")+" "+catOf(p)))}" style="cursor:default;flex-wrap:wrap"><span class="code">${esc(k)}</span><span class="grow"><span class="t1">${esc(p.n)}</span><br><span class="t2">${a} en stock · ${esc(catOf(p))}</span></span><input class="in vp-in" type="number" min="0" step="1" inputmode="numeric" data-code="${esc(k)}" value="${Number(v.q||0)}" style="width:64px;text-align:center" aria-label="Quantité dans la mallette ${esc(p.n)}"><select class="in vp-et" data-code="${esc(k)}" style="flex-basis:100%;margin-top:6px" aria-label="Étage ${esc(p.n)}">${ET.map((n,i)=>`<option value="${i}"${i===e?" selected":""}>${esc(n)}</option>`).join("")}</select></div>`; }).join("")||`<div class="empty">Aucun produit en stock.</div>`}</div>
+  <button class="btn" style="width:100%;margin-top:12px;position:sticky;bottom:0" type="submit">Enregistrer ma mallette</button></form>`); }
+function sheetMalEtages(){ const ET=malEt(); openSheet(`<div class="sheet-head"><h2 style="margin:0">Noms des étages</h2><button class="x" data-act="close" aria-label="Fermer">×</button></div>
+  <p class="note">Donne à chaque étage le nom qui te parle (ex. « Maquillage », « Soins »).</p>
+  <form id="etform">${ET.map((n,i)=>`<label class="f" for="et-${i}">Étage ${i+1}${i===0?" (haut)":i===3?" (bas)":""}</label><input id="et-${i}" class="in" value="${esc(n)}" placeholder="${esc(MAL_ET[i])}">`).join("")}
+  <button class="btn" style="width:100%;margin-top:12px" type="submit">Enregistrer</button></form>`); }
 function stockPill(code){
   const k=String(code).toUpperCase(); const a=CALC.avail.get(k); const s=S.stock.get(k);
   if (a===undefined) return `<span class="pill p-none">Pas en stock</span>`;
@@ -804,7 +817,7 @@ function vRecherche(){
 }
 function todayItems(){ const t=today(), w=addDays(t,7); const R=CALC.relances; const it=[];
   const ev=evList().filter(e=>e.debut<=addDays(t,2)&&e.fin>=t); for(const e of ev) it.push(["📍",e.debut<=t?`Salon aujourd'hui : ${e.nom}`:`Salon ${e.debut===addDays(t,1)?"demain":"le "+fdate(e.debut)} : ${e.nom}`,"relances","",e.debut]);
-  if(valOpen()){ const V=S.valise, sold=valSold(); const left=Object.keys(V.items).reduce((s2,k)=>s2+Math.max(0,Number(V.items[k])-(sold.get(k)||0)),0); it.push(["🧳",`Valise ${V.salon} : ${left} produit${left>1?"s":""} restant${left>1?"s":""}`,"stock","","","valise"]); }
+  if(valOpen()){ const m=malState().reduce((t,x)=>t+x.manque,0); if(m) it.push(["🧳",`Mallette : ${m} produit${m>1?"s":""} à recompléter`,"stock","","","valise"]); }
   const rel=R.filter(r=>r.date<=t&&["sat","reach","man"].includes(r.t)); if(rel.length) it.push(["📞",`${rel.length} relance${rel.length>1?"s":""} cliente${rel.length>1?"s":""} à faire${rel.some(r=>r.date<t)?" (dont en retard)":""}`,"relances"]);
   const an=R.filter(r=>r.t==="anniv"&&r.date>=t&&r.date<=w); if(an.length){ const td=an.filter(r=>r.date===t); it.push(["🎂",td.length?`Anniversaire aujourd'hui : ${td.map(r=>clientName(S.clients.get(r.id)||{})).join(", ")}`+(an.length>td.length?` (+${an.length-td.length} cette semaine)`:""):`${an.length} anniversaire${an.length>1?"s":""} cette semaine`,"relances"]); }
   const ech=R.filter(r=>r.t==="ech"&&r.date<=t); if(ech.length) it.push(["🧪",`${ech.length} échantillon${ech.length>1?"s":""} à relancer`,"echenv"]);
@@ -872,7 +885,7 @@ function vStock(){
   const catChips=["valise","cadeaux","perso","cof"].includes(f)?"":`<div style="display:flex;align-items:center;gap:8px;margin-top:8px"><label for="stock-cat" class="t2" style="flex:none;font-weight:700">Catégorie</label><select id="stock-cat" class="in" style="flex:1;${cat?"border-color:var(--btn);font-weight:700":""}"><option value="">Toutes (${[...catN.values()].reduce((a,b)=>a+b,0)})</option>${CATS.filter(c=>catN.get(c)).map(c=>`<option value="${esc(c)}" ${cat===c?"selected":""}>${esc(c)} (${catN.get(c)})</option>`).join("")}</select></div>`;
   codes.sort((a,b)=> (BYCODE.get(a).g).localeCompare(BYCODE.get(b).g) || a.localeCompare(b));
   let h=`<div class="search"><input id="q-stock" type="search" autocomplete="off" placeholder="${f==="cat"?"Chercher dans tout le catalogue…":"Filtrer mon stock…"}" value="${esc(S.q)}" aria-label="Filtrer le stock"></div>
-  <div class="chips" role="group" aria-label="Filtre">${[["tous","Mon stock"],["dispo","Disponibles"],["alerte","Ruptures & bas"],["expo","En exposition"],["perso","Conso perso"],["valise","🧳 Ma valise salon"],["cadeaux","🎁 Cadeaux offerts"],["cof","🎁 Coffrets cadeaux"],["cat","Tout le catalogue"]].map(([k,l])=>`<button class="chip" data-filter="${k}" aria-pressed="${f===k}">${l}</button>`).join("")}</div>${catChips}
+  <div class="chips" role="group" aria-label="Filtre">${[["tous","Mon stock"],["dispo","Disponibles"],["alerte","Ruptures & bas"],["expo","En exposition"],["perso","Conso perso"],["valise","🧳 Ma mallette"],["cadeaux","🎁 Cadeaux offerts"],["cof","🎁 Coffrets cadeaux"],["cat","Tout le catalogue"]].map(([k,l])=>`<button class="chip" data-filter="${k}" aria-pressed="${f===k}">${l}</button>`).join("")}</div>${catChips}
   <div class="btns" style="margin:10px 0"><button class="btn small" data-act="entree">+ Réception / ajout au stock</button><button class="btn small sec" data-act="perso">Ma conso perso</button><button class="btn small sec" data-act="cadeau">🎁 Cadeau offert</button><button class="btn small ghost" data-act="sortie">− Autre sortie</button><button class="btn small ghost" data-act="expo">Mettre en exposition</button><button class="btn small ghost" data-act="newprod">+ Nouveau produit</button></div>
   <p class="note">${nb(CALC.pieces)} pièces vendables · ${eur(CALC.value)} au prix d'achat${CALC.expoPcs?` · ${nb(CALC.expoPcs)} en exposition (${eur(CALC.expoVal)})`:""}</p>`;
   if(f==="cof"){ return h+vCoffrets(true); }
@@ -1038,7 +1051,7 @@ async function exportExcel(btn){
 const COLS=[["stock","stock"],["clients","clients"],["ventes","ventes"],["mvts","mvts"],["memo","memo"],["produits","produits"],["coffrets","coffrets"],["chogcmd","orders"],["equipe","team"],["pointsmois","ptsMois"],["events","events"],["echantillons","ech"],["envies","envies"]];
 function dataDump(){ const out={app:"bulle-eclats",version:1,date:new Date().toISOString(),data:{}};
   for(const [col,key] of COLS){ const m=S[key]; if(!(m instanceof Map)) continue; out.data[col]={}; for(const [id,d] of m){ if(d&&d._pending){ const {_pending,...x}=d; out.data[col][id]=x; } else out.data[col][id]=d; } }
-  out.data.config={...(S.valise?{valise:S.valise}:{}), relances:S.cfg, objectifs:S.obj, fidelite:S.fidCfg, events:{seeded:true}, ...(S.profilOk?{profil:Object.fromEntries(PF.map(([k])=>[k,MOI[k]||""]))}:{})}; return out; }
+  out.data.config={...(S.valise?{valise:S.valise}:{}), ...(S.mallette?{mallette:S.mallette}:{}), relances:S.cfg, objectifs:S.obj, fidelite:S.fidCfg, events:{seeded:true}, ...(S.profilOk?{profil:Object.fromEntries(PF.map(([k])=>[k,MOI[k]||""]))}:{})}; return out; }
 async function saveBlob(blob,name){ const dl=window.claude ? await window.claude.use("downloads") : null;
   if(dl){ await dl.save({filename:name, data:blob}); return; }
   const u=URL.createObjectURL(blob); const l=document.createElement("a"); l.href=u; l.download=name; document.body.appendChild(l); l.click(); l.remove(); setTimeout(()=>URL.revokeObjectURL(u),4000); }
@@ -1533,11 +1546,13 @@ document.addEventListener("click", async e=>{
   if(act==="perso"){ sheetMvt("Perso", a.dataset.code); return; }
   if(act==="cadeau"){ sheetMvt("Cadeau", a.dataset.code); return; }
   if(act==="valpack"){ sheetValPack(); return; }
-  if(act==="valall"){ document.querySelectorAll(".vp-in").forEach(i=>i.value=i.dataset.max); return; }
-  if(act==="valnone"){ document.querySelectorAll(".vp-in").forEach(i=>i.value=0); return; }
-  if(act==="valclose"){ if(a.dataset.confirm!=="1"){ a.dataset.confirm="1"; a.textContent="Confirmer : vider la valise"; return; } const V=S.valise; const sold=valSold();
-    const left=Object.keys(V.items).reduce((t,k)=>t+Math.max(0,Number(V.items[k])-(sold.get(k)||0)),0);
-    await write("config/valise",{...V, open:false, ferme:today()}); toast(left?`Valise vidée : ${left} produit${left>1?"s":""} à ranger chez toi.`:"Valise vidée : tout est vendu, bravo !"); return; }
+  if(act==="maletages"){ sheetMalEtages(); return; }
+  if(act==="malrefill"){ const st=malState(), it={...(S.mallette.items||{})}, ts=new Date().toISOString(); let n=0;
+    for(const x of st){ if(x.manque>0){ it[x.k]={...it[x.k], c:x.c+x.prend, ts}; n+=x.prend; } }
+    await write("config/mallette",{...S.mallette, items:it}); toast(`Mallette recomplétée : ${n} produit${n>1?"s":""} remis.`); return; }
+  if(act==="malmemo"){ let n=0; for(const x of malState().filter(x=>x.prend<x.manque)){ const q=x.manque-x.prend; const ex=[...S.memo.entries()].find(([,m])=>String(m.code||"").toUpperCase()===x.k);
+      if(ex) await write("memo/"+ex[0],{qty:Math.max(Number(ex[1].qty)||1,q)},true); else await write("memo/"+uid("o"),{code:x.k,qty:q,note:"Pour la mallette salon",created:new Date().toISOString()}); n++; }
+    toast(`${n} produit${n>1?"s":""} ajouté${n>1?"s":""} au mémo.`); return; }
   if(act==="editmvt"){ sheetMvt(null, null, a.dataset.id); return; }
   if(act==="delmvt"){ const id=a.dataset.id; if(a.dataset.confirm!=="1"){ a.dataset.confirm="1"; a.textContent="Confirmer la suppression"; return; } a.disabled=true;
     try{ await S.db.doc("mvts/"+id).delete(); closeSheet(); toast("Mouvement supprimé : le stock est recalculé."); }catch(err){ a.disabled=false; toast("Suppression impossible, réessaie."); } return; }
@@ -1795,10 +1810,11 @@ document.addEventListener("submit", async e=>{
       if(exact){ await write("memo/"+uid("o"),{code:exact.c.toUpperCase(),qty:1,created:new Date().toISOString()}); }
       else await write("memo/"+uid("o"),{label:t,qty:1,created:new Date().toISOString()});
       S.q4=""; render(); toast("Ajouté au mémo."); return; }
-    if(f.id==="valform"){ const sal=$("#va-salon").value.trim(); if(!sal){ toast("Indique le salon."); return; }
-      await write("config/valise",{salon:sal, date:$("#va-date").value||today(), open:true, items:{}}); setTimeout(sheetValPack,150); return; }
-    if(f.id==="vpform"){ const items={}; let n=0; document.querySelectorAll(".vp-in").forEach(i=>{ const q=Math.max(0,parseInt(i.value,10)||0); if(q){ items[i.dataset.code]=q; n+=q; } });
-      await write("config/valise",{...(S.valise||{}), open:true, items}); closeSheet(); toast(`Valise enregistrée : ${n} produit${n>1?"s":""}.`); return; }
+    if(f.id==="vpform"){ const old=(S.mallette&&S.mallette.items)||{}, items={}, ts=new Date().toISOString(); let n=0;
+      document.querySelectorAll(".vp-in").forEach(i=>{ const k=i.dataset.code, q=Math.max(0,parseInt(i.value,10)||0); if(!q) return; const e=Number(document.querySelector(`.vp-et[data-code="${k}"]`)?.value||0); const o=old[k];
+        if(o&&Number(o.q)>0){ const cur=(valLeft(k)||{}).c??q; items[k]={q,e,c:Math.min(q,cur),ts}; } else items[k]={q,e,c:q,ts}; n+=q; });
+      await write("config/mallette",{...(S.mallette||{}), items}); closeSheet(); toast(`Mallette enregistrée : ${n} produit${n>1?"s":""}.`); return; }
+    if(f.id==="etform"){ const et=[0,1,2,3].map(i=>$("#et-"+i).value.trim()); await write("config/mallette",{...(S.mallette||{}), etages:et, items:(S.mallette&&S.mallette.items)||{}}); closeSheet(); toast("Étages enregistrés."); return; }
     if(f.id==="ckform"){ const st=$("#ck-steps").value.split("\n").map(x=>x.trim()).filter(Boolean); if(!st.length){ toast("Indique au moins une étape."); return; }
       await write("config/relances",{...S.cfg, checkSteps:st}); closeSheet(); toast("Check-list enregistrée."); return; }
     if(f.id==="eeform"){ const raw=$("#ee-p").value.trim(); const code0=raw.split(" · ")[0]; const p=resolveProd(code0)||resolveProd(raw); const col=f.dataset.col, cid=f.dataset.client;
@@ -1864,6 +1880,7 @@ applyBrand(); render();
   db.collection("events").onSnapshot(q=>{ S.events=new Map(q.docs.map(d=>[d.id,d.data()])); S.evLoaded=!q.metadata?.fromCache; if(!S.cart.client&&!S.cart.lines.length&&!S.cart.salon){ S.cart.salon=salonToday(); } maybeSeedEvents(); render(); }, ()=>{});
   setTimeout(flushPending,1500);
   db.doc("config/valise").onSnapshot(d=>{ S.valise=d.exists?d.data():null; render(); }, ()=>{});
+  db.doc("config/mallette").onSnapshot(d=>{ S.mallette=d.exists?d.data():null; render(); }, ()=>{});
   db.doc("config/profil").onSnapshot(d=>{ if(d.exists){ Object.assign(MOI,d.data()); S.profilOk=true; } else S.profilOk=!APP.generic; applyBrand(); render(); }, ()=>{});
   db.doc("config/fidelite").onSnapshot(d=>{ if(d.exists) S.fidCfg={...S.fidCfg,...d.data()}; compute(); render(); }, ()=>{});
   db.doc("config/objectifs").onSnapshot(d=>{ if(d.exists) S.obj={...S.obj,...d.data()}; render(); }, ()=>{});
