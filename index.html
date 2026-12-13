@@ -252,7 +252,7 @@ function saveDraft(){ try{ const C=S.cart; if(C && (C.client||C.lines.length)) l
 function loadDraft(){ try{ const d=JSON.parse(localStorage.getItem("be-draft")||"null"); if(d && Array.isArray(d.lines) && (d.client||d.lines.length)) return {...newCart(),...d,restored:true}; }catch(e){} return null; }
 function newCart(){ const d=today(); let sal=""; try{ sal=salonToday(); }catch(_e){ const e=EV_SEED.find(([,e])=>e.debut<=d&&d<=e.fin); sal=e?e[1].nom:""; } try{ const l=JSON.parse(localStorage.getItem("be-salon")||"null"); if(l&&l.d===d&&l.s) sal=l.s; }catch(e){} return {client:null, lines:[], date:d, statut:"En cours", salon:sal, livraison:LIVR[0], paiement:PAIE[0], acompte:"", note:"", rgpd:null}; }
 const PROFILS=["Parfums","Cosmétiques","Maquillage","Produits ménagers","Compléments","Maison & ambiance","Recrutement"];
-const S = { team:new Map(), ptsMois:new Map(), coffrets:new Map(), orders:new Map(), fidCfg:{n:10, cadeau:"un cadeau au choix", start:""}, events:new Map(), ech:new Map(), envies:new Map(), valise:null, mallette:null, evSeeded:null, obj:{clientes:5,commandes:20,recrues:3}, cfg:{start:APP.start,j1:15,j2:60}, calMonth:today().slice(0,7), relDay:today(), cliFilter:"toutes", stock:new Map(), produits:new Map(), memo:new Map(), q4:"", clients:new Map(), ventes:new Map(), mvts:new Map(), loaded:{}, db:null, view:"accueil", q:"", stockFilter:"tous", suiviFilter:"cours", bestP:"tout", bestT:"tout", cart:loadDraft()||newCart(), readOnly:false };
+const S = { team:new Map(), ptsMois:new Map(), coffrets:new Map(), orders:new Map(), fidCfg:{n:10, cadeau:"un cadeau au choix", start:""}, events:new Map(), ech:new Map(), envies:new Map(), valise:null, mallette:null, recWk:0, recOff:new Set(), evSeeded:null, obj:{clientes:5,commandes:20,recrues:3}, cfg:{start:APP.start,j1:15,j2:60}, calMonth:today().slice(0,7), relDay:today(), cliFilter:"toutes", stock:new Map(), produits:new Map(), memo:new Map(), q4:"", clients:new Map(), ventes:new Map(), mvts:new Map(), loaded:{}, db:null, view:"accueil", q:"", stockFilter:"tous", suiviFilter:"cours", bestP:"tout", bestT:"tout", cart:loadDraft()||newCart(), readOnly:false };
 const $ = s => document.querySelector(s);
 const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
 const norm = s => String(s ?? "").normalize("NFD").replace(/[̀-ͯ]/g,"").toLowerCase().replace(/[’'`]/g," ").replace(/\s+/g," ").trim();
@@ -947,9 +947,49 @@ function vMemo(){
   ${enc.length?`<button class="banner" data-go="chogan" style="width:100%;text-align:left;cursor:pointer;margin-top:10px">${enc.length} produit${enc.length>1?"s":""} en commande chez Chogan (${gk.length} commande${gk.length>1?"s":""}) : ils ne sont plus dans le mémo. Voir mes commandes Chogan ›</button>`:""}`;
 }
 function vChogan(){ S._chogOnly=true; let h; try{ h=vMemo(); } finally { S._chogOnly=false; } return `<h1>Mes commandes Chogan</h1>`+h; }
+/* ---------- récap hebdo : ma commande Chogan de la semaine ---------- */
+function wkStart(off){ const t=today(), dow=(new Date(t+"T12:00:00").getDay()+6)%7; return addDays(t,-dow+7*(off||0)); }
+function weekRecap(off){ const a=wkStart(off), b=addDays(a,6), map=new Map();
+  const get=k=>{ if(!map.has(k)) map.set(k,{k,p:BYCODE.get(k)||{c:k,n:"Code "+k},cli:0,vendu:0,stock:0,memo:0,qui:[],venteIds:[],memoIds:[]}); return map.get(k); };
+  let avant=0;
+  for(const v of CALC.toOrder){ if(v.date>b) continue; const k=String(v.code||"").toUpperCase(); if(!k) continue; const sh=(CALC.served.get(v.id)||{}).short||0; if(!sh) continue; const x=get(k); x.cli+=sh; const c=S.clients.get(v.client); x.qui.push((c?(c.prenom||clientName(c)):(v.clientName||"cliente"))+(v.date<a?" ("+fdate(v.date).slice(0,5)+")":"")); x.venteIds.push(v.id); if(v.date<a) avant++; }
+  for(const v of CALC.ventes){ if(v.date<a||v.date>b||v.statut==="Commandé chez Chogan") continue; const k=String(v.code||"").toUpperCase(); if(!k||!BYCODE.get(k)) continue; const fs=(Number(v.qty)||0)-((CALC.served.get(v.id)||{}).short||0); if(fs>0) get(k).vendu+=fs; }
+  for(const m of S.mvts.values()){ if(!isCadeauMvt(m)||m.date<a||m.date>b) continue; const k=String(m.code||"").toUpperCase(); if(BYCODE.get(k)) get(k).vendu+=Number(m.qty)||0; }
+  for(const [id,m] of S.memo){ const k=String(m.code||"").toUpperCase(); if(!k||!BYCODE.get(k)) continue;
+    if(!m.cmd){ const x=get(k); x.memo+=Number(m.qty)||1; x.memoIds.push(id); }
+    else if(m.cmd>=a && map.has(k)) map.get(k).dejaCmd=(map.get(k).dejaCmd||0)+(Number(m.qty)||1); }
+  const rows=[...map.values()].map(x=>{ x.stock=S.recOff.has(x.k)?0:Math.max(0,x.vendu-x.memo-(x.dejaCmd||0)); x.av=Math.max(0,CALC.avail.get(x.k)||0); x.tot=x.cli+x.stock+x.memo; return x; })
+    .filter(x=>x.tot>0||(x.vendu>0&&S.recOff.has(x.k))).sort((x,y)=>x.k.localeCompare(y.k));
+  const on=rows.filter(x=>x.tot>0); let pa=0, pts=0, pcs=0; for(const x of on){ pcs+=x.tot; pa+=x.tot*(x.p.pa||0); pts+=x.tot*(x.p.pt||0); }
+  return {a,b,rows,on,avant,pa,pts,pcs}; }
+const recDetail=x=>[x.cli?`${x.cli} pour ${x.qui.join(", ")}`:"", x.stock?`${x.stock} pour refaire ton stock (vendu ${x.vendu}, reste ${x.av})`:"", x.memo?`${x.memo} au mémo`:"", (x.vendu&&S.recOff.has(x.k))?`vendu ${x.vendu} cette semaine, pas de réassort`:""].filter(Boolean).join(" · ");
+function recText(R){ return `Commande Chogan – semaine du ${fdate(R.a).slice(0,5)} au ${fdate(R.b).slice(0,5)}\n\n`+R.on.map(x=>`- ${x.tot} × ${x.k} ${x.p.n}${x.p.t==="p"&&x.p.eq?" ("+x.p.eq+")":""}`).join("\n")+`\n\nTotal : ${R.pcs} pièce${R.pcs>1?"s":""}`; }
+function recapCard(){ const R=weekRecap(S.recWk), cur=S.recWk===0;
+  const head=`<div style="display:flex;align-items:center;gap:8px"><button class="x" data-act="recwk" data-d="-1" aria-label="Semaine précédente">‹</button><div class="grow" style="text-align:center"><div class="t1" style="font-size:17px">🗓️ Ma commande Chogan de la semaine</div><div class="t2">du lundi ${fdate(R.a)} au dimanche ${fdate(R.b)}${cur?" · cette semaine":""}</div></div><button class="x" data-act="recwk" data-d="1" aria-label="Semaine suivante" ${cur?"disabled style=\"opacity:.3\"":""}>›</button></div>`;
+  if(!R.rows.length) return `<div class="card" style="border:2px solid var(--or)">${head}<p class="note" style="margin:10px 0 0">Rien à commander pour cette semaine : tes ventes sont couvertes par ton stock et ton mémo est vide.</p></div>`;
+  return `<div class="card" style="border:2px solid var(--or)">${head}
+  <div class="tiles" style="margin-top:10px"><div class="tile"><b>${R.pcs}</b><span>Pièces à commander</span></div><div class="tile"><b class="money">${eur(R.pa)}</b><span>Prix d'achat</span></div>${R.pts?`<div class="tile"><b style="color:var(--or)">${nb(Math.round(R.pts*100)/100)}</b><span>Points</span></div>`:""}</div>
+  <p class="note" style="margin:8px 0">Regroupe : les ventes de tes clientes que ton stock ne couvre pas${R.avant?` (dont ${R.avant} plus ancienne${R.avant>1?"s":""} pas encore commandée${R.avant>1?"s":""})`:""}, ce que tu as vendu ou offert cette semaine pour refaire ton stock, et ton mémo.</p>
+  <div class="list" style="margin:0">${R.rows.map(x=>`<div class="row" style="cursor:default;flex-wrap:wrap;${x.tot?"":"opacity:.55"}"><span class="code">${esc(x.k)}</span><span class="grow"><span class="t1">${esc(x.p.n)}</span>${x.p.t==="p"&&x.p.eq?`<br><span class="t2">${esc(x.p.eq)}</span>`:""}<br><span class="t2">${esc(recDetail(x))}</span></span><span class="right"><b style="font-size:17px">× ${x.tot}</b></span>${x.vendu?`<span class="btns" style="width:100%;justify-content:flex-end;margin-top:4px"><button class="btn small ghost" data-act="recoff" data-code="${esc(x.k)}">${S.recOff.has(x.k)?"Remettre le réassort":"Pas de réassort"}</button></span>`:""}</div>`).join("")}</div>
+  <textarea id="recap-txt" class="in" rows="4" readonly style="position:absolute;left:-9999px">${esc(recText(R))}</textarea>
+  <div class="btns" style="margin-top:10px"><button class="btn small" data-act="recdone">✓ J'ai passé la commande</button><button class="btn small sec" data-act="recpdf">📄 PDF</button><button class="btn small ghost" data-act="copyrecap">Copier la liste</button></div></div>`; }
+async function recPDF(btn){ const R=weekRecap(S.recWk); if(!R.on.length){ toast("Rien à commander cette semaine."); return; } if(btn) btn.disabled=true;
+  try{ const titre="Commande Chogan de la semaine"; const doc=new MiniPDF(); const [r,g,b]=brandRGB(); const W=210, M=14; let y; const txt=(t,x,yy,o2)=>doc.text(pdfTxt(t),x,yy,o2||{}); const light=[r,g,b].map(v=>Math.round(v+(255-v)*.86));
+    const band=first=>{ doc.setFillColor(r,g,b); doc.rect(0,0,W,first?24:14,"F"); doc.setTextColor(255,255,255); doc.setFont("helvetica","bold"); doc.setFontSize(first?16:11); txt(titre,M,first?12:9.5); doc.setFont("helvetica","normal"); doc.setFontSize(9); txt("Semaine du "+fdate(R.a)+" au "+fdate(R.b)+" - "+(MOI.marque||MOI.nom||APP.name),first?M:W-M,first?19:9.5,first?{}:{align:"right"}); doc.setTextColor(30,30,30); y=first?33:22; };
+    const need=h=>{ if(y+h>284){ doc.addPage(); band(false); } };
+    band(true); doc.setFontSize(10); txt(`${R.on.length} référence${R.on.length>1?"s":""} · ${R.pcs} pièce${R.pcs>1?"s":""} · ${pdfEur(R.pa)} au prix d'achat${R.pts?" · "+nb(Math.round(R.pts*100)/100)+" pts":""}`,M,y); y+=8;
+    doc.setFillColor(...light); doc.rect(M,y-4.6,W-2*M,7,"F"); doc.setFont("helvetica","bold"); doc.setFontSize(8.5); doc.setTextColor(r,g,b); txt("Réf.",M+8,y); txt("Produit et détail",M+30,y); txt("Qté",W-M-2,y,{align:"right"}); doc.setTextColor(30,30,30); doc.setFont("helvetica","normal"); y+=7;
+    for(const x of R.on){ const nl=doc.splitTextToSize(pdfTxt(x.p.n+(x.p.t==="p"&&x.p.eq?" ("+x.p.eq+")":"")),135), dl=doc.splitTextToSize(pdfTxt(recDetail(x)),135); const h=4.5*nl.length+4*dl.length+2.5; need(h);
+      doc.setDrawColor(r,g,b); doc.rect(M+1,y-3.4,3.8,3.8,"S"); doc.setFontSize(9.5); doc.setFont("helvetica","bold"); txt(x.k,M+8,y); doc.setFont("helvetica","normal"); nl.forEach((l,i)=>txt(l,M+30,y+i*4.5)); doc.setFont("helvetica","bold"); doc.setFontSize(11); txt(String(x.tot),W-M-2,y,{align:"right"}); doc.setFont("helvetica","normal");
+      doc.setFontSize(8); doc.setTextColor(110,110,110); dl.forEach((l,i)=>txt(l,M+30,y+nl.length*4.5+i*4-0.5)); doc.setTextColor(30,30,30); y+=h; doc.setDrawColor(225,225,225); doc.line(M,y-2.2,W-M,y-2.2); y+=2; }
+    need(12); y+=2; doc.setFillColor(...light); doc.rect(M,y-5,W-2*M,9,"F"); doc.setFont("helvetica","bold"); doc.setFontSize(11); doc.setTextColor(r,g,b); txt("Total : "+R.pcs+" pièce"+(R.pcs>1?"s":""),M+3,y+0.8); txt(pdfEur(R.pa),W-M-3,y+0.8,{align:"right"}); doc.setTextColor(30,30,30);
+    const name=("Commande_Chogan_semaine_"+R.a)+".pdf"; const blob=doc.output(); const file=new File([blob],name,{type:"application/pdf"});
+    if(!window.claude && navigator.canShare && navigator.canShare({files:[file]})){ try{ await navigator.share({files:[file], title:titre}); }catch(e2){ if(e2&&e2.name!=="AbortError") await saveBlob(blob,name); } }
+    else { await saveBlob(blob,name); toast("PDF enregistré dans tes téléchargements."); }
+  } finally { if(btn) btn.disabled=false; } }
 function vCommander(){
   const lines=CALC.toOrder;
-  let h=`<h1>À commander</h1>`+vMemo()+vReassort()+`<div class="sect">Ventes à commander</div><p class="note">Ventes que ton stock ne couvre pas. Quand tu as passé commande chez Chogan, appuie sur « Commandé ».</p>`;
+  let h=`<h1>À commander</h1>`+recapCard()+vMemo()+vReassort()+`<div class="sect">Ventes à commander</div><p class="note">Ventes que ton stock ne couvre pas. Quand tu as passé commande chez Chogan, appuie sur « Commandé ».</p>`;
   if(!lines.length) return h+`<div class="card empty">Rien à commander pour l'instant. Toutes tes ventes sont couvertes par ton stock.</div>`;
   const agg=new Map(); for(const v of lines){ const k=String(v.code).toUpperCase(); agg.set(k,(agg.get(k)||0)+CALC.served.get(v.id).short); }
   h+=`<div class="sect">Récapitulatif pour ta commande Chogan</div><div class="list">${[...agg].map(([k,q])=>{const p=BYCODE.get(k)||{c:k,n:"Code inconnu",eq:""};return `<div class="row" style="cursor:default"><span class="code">${esc(p.c)}</span><span class="grow"><span class="t1">${esc(p.n)}</span><br><span class="t2">${esc(p.eq||p.k||"")}</span></span><span class="right"><b>× ${nb(q)}</b></span></div>`;}).join("")}</div>`;
@@ -1685,6 +1725,14 @@ document.addEventListener("click", async e=>{
     <button class="btn ghost" style="width:100%;margin-top:10px" data-act="delvente" data-id="${esc(a.dataset.id)}">Supprimer cette vente…</button>`); return; }
   if(act==="delvente"){ if(a.dataset.confirm!=="1"){ a.dataset.confirm="1"; a.textContent="Appuie encore pour confirmer la suppression"; a.style.borderColor="var(--bad)"; a.style.color="var(--bad)"; return; }
     a.disabled=true; try{ await S.db.doc("ventes/"+a.dataset.id).delete(); closeSheet(); toast("Vente supprimée, le stock est recalculé."); }catch(err){ a.disabled=false; toast("Suppression impossible, réessaie."); } return; }
+  if(act==="recwk"){ S.recWk=Math.min(0,S.recWk+Number(a.dataset.d)); render(); return; }
+  if(act==="recoff"){ const k=a.dataset.code; S.recOff.has(k)?S.recOff.delete(k):S.recOff.add(k); render(); return; }
+  if(act==="recpdf"){ await recPDF(a); return; }
+  if(act==="recdone"){ const R=weekRecap(S.recWk); if(!R.on.length) return; if(!confirm(`Tu as passé ta commande Chogan (${R.pcs} pièce${R.pcs>1?"s":""}) ?\n\nLes ventes de tes clientes passeront « Commandée chez Chogan », et le mémo et le réassort iront dans « Mes commandes Chogan » pour la réception.`)) return;
+    a.disabled=true; const t=today(), cr=new Date().toISOString();
+    try{ for(const x of R.on){ for(const id of x.venteIds) await write("ventes/"+id,{statut:"Commandé chez Chogan"},true); for(const id of x.memoIds) await write("memo/"+id,{cmd:t},true);
+        if(x.stock>0) await write("memo/"+uid("o"),{code:x.k,qty:x.stock,note:"Réassort semaine du "+fdate(R.a).slice(0,5),cmd:t,created:cr}); }
+      S.recOff.clear(); toast("Commande enregistrée. Tu la retrouves dans « Mes commandes Chogan »."); }catch(err){ a.disabled=false; } return; }
   if(act==="ordered"){ a.disabled=true; try{ await write("ventes/"+a.dataset.id,{statut:"Commandé chez Chogan"},true); toast("Marqué comme commandé chez Chogan."); }catch(err){ a.disabled=false; } return; }
   if(act==="savesale"){ a.disabled=true; await saveSale(); return; }
 });
