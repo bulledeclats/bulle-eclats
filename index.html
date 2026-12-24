@@ -946,7 +946,70 @@ function vMemo(){
   ${todo.length?`<div class="sect">À commander · ${todo.length}</div><div class="list">${rows}</div><p class="note">Total à commander : <b class="money">${eur(tot)}</b> au prix d'achat${totPv?" · "+eur(totPv)+" au prix de vente":""}${totPts?` · <b style="color:var(--or)">${nb(Math.round(totPts*100)/100)} pts</b>`:""}.</p><div class="btns">${todo.length>1?`<button class="btn small" data-act="memocmdall">Tout passer en commande</button>`:""}<button class="btn small ghost" data-act="memoclear">Vider le mémo</button></div>`:""}
   ${enc.length?`<button class="banner" data-go="chogan" style="width:100%;text-align:left;cursor:pointer;margin-top:10px">${enc.length} produit${enc.length>1?"s":""} en commande chez Chogan (${gk.length} commande${gk.length>1?"s":""}) : ils ne sont plus dans le mémo. Voir mes commandes Chogan ›</button>`:""}`;
 }
-function vChogan(){ S._chogOnly=true; let h; try{ h=vMemo(); } finally { S._chogOnly=false; } return `<h1>Mes commandes Chogan</h1>`+h; }
+/* ---------- facture Chogan (PDF) → commande ---------- */
+const PDFJS="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/";
+async function loadPdfjs(){ if(window.pdfjsLib) return window.pdfjsLib;
+  await new Promise((ok,ko)=>{ const sc=document.createElement("script"); sc.src=PDFJS+"pdf.min.js"; sc.onload=ok; sc.onerror=()=>ko(new Error("pdfjs")); document.head.appendChild(sc); });
+  window.pdfjsLib.GlobalWorkerOptions.workerSrc=PDFJS+"pdf.worker.min.js"; return window.pdfjsLib; }
+const unEnt=t=>{ const d=document.createElement("textarea"); d.innerHTML=String(t||""); return d.value; };
+const numFr=t=>Number(String(t||"").replace(/[€\s]/g,"").replace(/\./g,"").replace(",","."))||0;
+async function pdfRows(file){ const lib=await loadPdfjs(); const doc=await lib.getDocument({data:new Uint8Array(await file.arrayBuffer())}).promise; const out=[];
+  for(let i=1;i<=doc.numPages;i++){ const pg=await doc.getPage(i); const tc=await pg.getTextContent(); const rows=[];
+    for(const it of tc.items){ const t=String(it.str||"").trim(); if(!t) continue; const y=it.transform[5]; let r=rows.find(r=>Math.abs(r.y-y)<=2.5); if(!r){ r={y,its:[]}; rows.push(r); } r.its.push([it.transform[4],unEnt(t)]); }
+    rows.sort((a,b)=>b.y-a.y).forEach(r=>out.push(r.its.sort((a,b)=>a[0]-b[0]).map(x=>x[1]))); }
+  return out; }
+function parseFacture(rows){ const all=rows.map(r=>r.join(" ")).join("\n"); const f={num:"",date:"",lines:[],total:0};
+  let m=/Ordine\s*#\s*(\d+)\s*del\s*(\d{4}-\d{2}-\d{2})/i.exec(all); if(m){ f.num=m[1]; f.date=m[2]; }
+  m=/Totale ordine\s*€?\s*([\d.,]+)/i.exec(all); if(m) f.total=numFr(m[1]);
+  let last=null;
+  for(const r of rows){ const n=r.length;
+    if(n>=5 && /^\d+$/.test(r[1]) && /%$/.test(r[n-1]) && /€/.test(r[n-2])){ last={code:String(r[0]).toUpperCase().trim(), qty:Number(r[1]), desc:r.slice(2,n-3).join(" "), pu:numFr(r[n-3]), tot:numFr(r[n-2])}; f.lines.push(last); continue; }
+    if(last && n===1 && !/^(I prodotti|Importo|Imponibile|IVA|Pages|Totale)/i.test(r[0])) { last.desc+=" "+r[0]; continue; }
+    last=null; }
+  return f; }
+const FAC_SKIP=c=>/^(PRIORITY|SPED|SHIP|FLY|CT\d|DEPL)/.test(c)||/-FR$/.test(c);
+function facNom(desc){ let d=String(desc||"").replace(/\s+/g," ").trim(); let k="", g="", f="", t="a";
+  const mp=/^(.+?)\s*-\s*Profumo\s+(Donna|da uomo|Uomo|Unisex)(\s+Luxury)?\s+([\d.,]+\s*ml)/i.exec(d);
+  if(mp){ const sz=parseFloat(mp[4].replace(",",".")); return {n:mp[1].trim()+(sz<=5?" (échantillon "+mp[4].replace(/\s*ml/i," ml")+")":""), g:"Parfums Olfazeta"+(mp[3]?" Luxury":""), k:/donna/i.test(mp[2])?"Femme":/unisex/i.test(mp[2])?"Unisexe":"Homme", f:mp[4].replace(/ml/i,"ml"), t:"p"}; }
+  const W=[[/Ricarica Profumo (Donna|da uomo|Unisex)/i,"Recharge parfum"],[/Profumo Donna/i,"Parfum femme"],[/Profumo da uomo/i,"Parfum homme"],[/Profumo Unisex/i,"Parfum unisexe"],[/Essenza/i,"essence"],
+    [/Crema Viso/i,"Crème visage"],[/Crema Mani/i,"Crème mains"],[/Crema Corpo/i,"Crème corps"],[/Siero/i,"Sérum"],[/tensore/i,"tenseur"],[/Giorno/i,"jour"],[/Notte/i,"nuit"],
+    [/Bava di Lumaca/i,"bave d'escargot"],[/Latte d['’]Asina/i,"lait d'ânesse"],[/Acido Ialuronico/i,"acide hyaluronique"],[/Olio di /i,"huile de "],[/Olio/i,"huile"],[/Aloe Vera/i,"aloe vera"],
+    [/\balla\s/gi,"à la "],[/\ball['’]\s*/gi,"à l'"],[/\bal\s/gi,"au "],[/\bai\s/gi,"aux "],[/\bdi\s/gi,"de "],[/\bper\s/gi,"pour "],
+    [/Detergente/i,"Nettoyant"],[/Matita Occhi Automatica/i,"Crayon yeux automatique"],[/Matita/i,"Crayon"],[/\bNero\b/i,"noir"],[/Cover profumo tascabile/i,"Étui de poche Olfazeta"],[/Profumatore pour ambienti/i,"Parfum d'ambiance"],[/Cartine pour profumi/i,"Mouillettes à parfum"],[/pezzi/i,"pièces"],[/\bmL\b/g,"ml"]];
+  for(const [re,to] of W) d=d.replace(re,to);
+  return {n:d, g:"Chogan", k:"", f:"", t}; }
+async function facFile(file){ toast("Lecture de la facture…");
+  let rows; try{ rows=await pdfRows(file); }catch(e){ toast(navigator.onLine===false?"Il faut être connectée à Internet pour lire une facture.":"Je n'arrive pas à lire ce PDF."); return; }
+  const f=parseFacture(rows); if(!f.lines.length){ toast("Je ne trouve pas de produits dans ce PDF : est-ce bien une facture Chogan ?"); return; }
+  f.lines.forEach((l,i)=>{ l.i=i; l.p=BYCODE.get(l.code)||null; l.skip=FAC_SKIP(l.code); l.on=!l.skip; l.offert=l.pu===0; l.nv=!l.p&&!l.skip; });
+  S.fac=f; S.fac.mode="cours"; S.fac.memo=true; S.fac.repl=true; sheetFac(); }
+function facDup(f){ for(const [k,o] of S.orders) if(f.num&&String(o.num||"")===f.num) return k;
+  const dk="d-"+f.date; if([...S.memo.values()].some(m=>m.cmd&&orderKey(m)===dk)) return dk; return null; }
+function sheetFac(){ const f=S.fac; if(!f) return; const dup=facDup(f); const nDup=dup?[...S.memo.values()].filter(m=>m.cmd&&orderKey(m)===dup).length:0; const dupO=dup?S.orders.get(dup):null;
+  const memoHit=f.lines.filter(l=>l.on&&[...S.memo.values()].some(m=>!m.cmd&&String(m.code||"").toUpperCase()===l.code)).length;
+  const on=f.lines.filter(l=>l.on), pcs=on.reduce((t,l)=>t+l.qty,0);
+  openSheet(`<div class="sheet-head"><h2 style="margin:0">Facture Chogan</h2><button class="x" data-act="close" aria-label="Fermer">×</button></div>
+  <p class="note" style="margin-top:0">Commande n° <b>${esc(f.num||"?")}</b> du ${f.date?fdate(f.date):"?"} · ${f.lines.length} lignes${f.total?" · total "+eur(f.total)+" TTC":""}</p>
+  ${dupO&&dupO.statut==="Livrée"?`<div class="card" style="border:2px solid var(--bad)"><b>Cette commande est déjà enregistrée comme reçue.</b><p class="note" style="margin:4px 0 0">L'ajouter encore une fois mettrait les produits deux fois en stock.</p></div>`:""}
+  ${dup&&nDup?`<div class="card" style="border:2px solid var(--or)"><b>${nDup} produit${nDup>1?"s":""} déjà saisi${nDup>1?"s":""} pour cette commande.</b><label style="display:flex;gap:8px;align-items:center;margin-top:6px"><input type="checkbox" id="fac-repl" ${f.repl?"checked":""}> Les remplacer par la facture (recommandé)</label></div>`:""}
+  <div class="chips" role="group" aria-label="État de la commande"><button type="button" class="chip" data-act="facmode" data-m="cours" aria-pressed="${f.mode==="cours"}">📦 Pas encore reçue</button><button type="button" class="chip" data-act="facmode" data-m="recue" aria-pressed="${f.mode==="recue"}">✅ Déjà reçue : en stock</button></div>
+  <div class="list" style="margin-top:10px">${f.lines.map(l=>{ const nm=l.p?l.p.n:facNom(l.desc).n; const tag=l.skip?`<span class="tag">pas un produit</span>`:l.nv?`<span class="tag neu">🆕 ajouté au catalogue</span>`:""; return `<label class="row" style="cursor:pointer;${l.on?"":"opacity:.5"}"><input type="checkbox" data-fi="${l.i}" ${l.on?"checked":""} style="width:20px;height:20px"><span class="code">${esc(l.code)}</span><span class="grow"><span class="t1">${esc(nm)}</span><br><span class="t2">${l.offert?"🎁 offert":eur(l.pu)+" HT"} ${tag}</span></span><b>× ${l.qty}</b></label>`; }).join("")}</div>
+  ${memoHit?`<label style="display:flex;gap:8px;align-items:center;margin-top:10px"><input type="checkbox" id="fac-memo" ${f.memo?"checked":""}> Retirer de mon mémo les ${memoHit} produit${memoHit>1?"s":""} commandé${memoHit>1?"s":""}</label>`:""}
+  <button class="btn" style="width:100%;margin-top:12px" data-act="facsave" ${on.length?"":"disabled"}>${f.mode==="recue"?`Mettre ${pcs} produit${pcs>1?"s":""} en stock`:`Ajouter la commande (${pcs} produit${pcs>1?"s":""})`}</button>
+  <p class="note">${f.mode==="recue"?"Les produits entrent en stock tout de suite, et les commandes de tes clientes qui les attendaient passent prêtes à préparer.":"La commande apparaît dans « Mes commandes Chogan ». À l'arrivée du colis, appuie sur « Tout reçu »."}</p>`); }
+async function facSave(btn){ const f=S.fac; if(!f) return; btn.disabled=true; const cr=new Date().toISOString(), t=today();
+  try{ const on=f.lines.filter(l=>l.on); const dup=facDup(f);
+    for(const l of on) if(l.nv && !BYCODE.get(l.code)){ const x=facNom(l.desc); await write("produits/"+l.code,{c:l.code,n:x.n,eq:"",g:x.g,k:x.k,f:x.f,pv:null,pa:l.pu?Math.round(l.pu*1.2*100)/100:null,pt:null,t:x.t,created:t}); }
+    if(dup && f.repl) for(const [id,m] of [...S.memo]) if(m.cmd&&orderKey(m)===dup) await S.db.doc("memo/"+id).delete();
+    const key=dup||("f-"+(f.num||f.date||t)); const date=f.date||t;
+    if(f.mode==="recue"){ for(const l of on){ await write("mvts/m-f"+(f.num||t)+"-"+l.code.toLowerCase(),{date:t,code:l.code,type:"Entrée",qty:l.qty,motif:l.offert?"Cadeau Chogan (offert)":"Réception commande Chogan",note:"Commande "+(f.num||""),created:cr}); if(!S.stock.has(l.code)) await write("stock/"+l.code,{depart:0,seuil:0}); }
+      await write("chogcmd/"+key,{...(S.orders.get(key)||{}),num:f.num,date,statut:"Livrée",recue:t}); }
+    else { for(const l of on){ const d={code:l.code,qty:l.qty,cmd:date,order:key,note:"Facture "+(f.num||""),created:cr}; if(l.offert) d.offert=true; await write("memo/f"+(f.num||t)+"-"+l.code.toLowerCase(),d); }
+      await write("chogcmd/"+key,{statut:"Passée",transporteur:"",suivi:"",lien:"",...(S.orders.get(key)||{}),num:f.num,date}); }
+    if(f.memo) for(const l of on){ let q=l.qty; for(const [id,m] of [...S.memo]){ if(q<=0) break; if(m.cmd||String(m.code||"").toUpperCase()!==l.code) continue; const mq=Number(m.qty)||1; if(mq<=q){ await S.db.doc("memo/"+id).delete(); q-=mq; } else { await write("memo/"+id,{qty:mq-q},true); q=0; } } }
+    const n=on.reduce((s2,l)=>s2+l.qty,0); S.fac=null; closeSheet(); toast(f.mode==="recue"?`${n} produits mis en stock.`:`Commande n° ${f.num} ajoutée : ${n} produits.`);
+  }catch(e){ btn.disabled=false; toast("Enregistrement interrompu, réessaie."); } }
+function vChogan(){ S._chogOnly=true; let h; try{ h=vMemo(); } finally { S._chogOnly=false; } return `<h1>Mes commandes Chogan</h1><div class="card"><div class="t1">📄 Ajouter une commande depuis la facture</div><p class="note" style="margin:4px 0 8px">Choisis le PDF de ta facture Chogan : tous les produits sont ajoutés d'un coup.</p><label class="btn" style="width:100%;text-align:center;cursor:pointer">Choisir la facture (PDF)<input type="file" id="fac-file" accept="application/pdf,.pdf" style="display:none"></label></div>`+h; }
 /* ---------- récap hebdo : ma commande Chogan de la semaine ---------- */
 function wkStart(off){ const t=today(), dow=(new Date(t+"T12:00:00").getDay()+6)%7; return addDays(t,-dow+7*(off||0)); }
 function weekRecap(off){ const a=wkStart(off), b=addDays(a,6), map=new Map();
@@ -1712,6 +1775,8 @@ document.addEventListener("click", async e=>{
     <label class="f" for="sh-lien">Lien de suivi (facultatif)</label><input id="sh-lien" class="in" type="url" value="${esc(o.lien||"")}" placeholder="Colle ici le lien du mail d'expédition">
     <p class="note">Avec le transporteur et le numéro, le bouton « Suivre le colis » ouvre directement la page de suivi. Si tu as un lien dans le mail d'expédition, colle-le : il sera utilisé en priorité.</p>
     <button class="btn" style="width:100%;margin-top:8px" type="submit">Enregistrer</button></form>`); return; }
+  if(act==="facmode"){ if(S.fac){ S.fac.mode=a.dataset.m; sheetFac(); } return; }
+  if(act==="facsave"){ await facSave(a); return; }
   if(act==="ordrecall"){ const k=a.dataset.key; const its=[...S.memo].filter(([,m])=>m.cmd&&orderKey(m)===k&&BYCODE.get(String(m.code||"").toUpperCase()));
     if(a.dataset.confirm!=="1"){ a.dataset.confirm="1"; a.textContent="Confirmer : "+its.length+" produits en stock"; return; } a.disabled=true;
     try{ for(const [id,m] of its){ const code=String(m.code).toUpperCase(); await write("mvts/"+uid("m"),{date:today(),code,type:"Entrée",qty:Number(m.qty)||1,motif:m.offert?"Cadeau Chogan (offert)":"Réception commande Chogan",cmd:m.cmd||null,note:"Commande "+(orderInfo(k).num||""),created:new Date().toISOString()}); if(!S.stock.has(code)) await write("stock/"+code,{depart:0,seuil:0}); await S.db.doc("memo/"+id).delete(); }
@@ -1841,6 +1906,10 @@ document.addEventListener("input", e=>{
 document.addEventListener("change", e=>{ if(e.target.id==="cli-salon"){ S.cliSalon=e.target.value; render(); return; }
   if(e.target.id==="stock-cat"){ S.stockCat=e.target.value; render(); return; }
   if(e.target.id==="ck-mar"){ const id=e.target.dataset.id, c=S.team.get(id); if(c) write("equipe/"+id,{...c, marraine:e.target.value.trim()}); return; }
+  if(e.target.id==="fac-file"&&e.target.files&&e.target.files[0]){ facFile(e.target.files[0]); e.target.value=""; return; }
+  if(e.target.dataset&&e.target.dataset.fi!==undefined&&S.fac){ const l=S.fac.lines[Number(e.target.dataset.fi)]; if(l){ l.on=e.target.checked; sheetFac(); } return; }
+  if(e.target.id==="fac-memo"&&S.fac){ S.fac.memo=e.target.checked; return; }
+  if(e.target.id==="fac-repl"&&S.fac){ S.fac.repl=e.target.checked; return; }
   if(e.target.id==="imp-file"&&e.target.files&&e.target.files[0]){ importJSON(e.target.files[0]); e.target.value=""; return; }
   if(e.target.id==="sale-statut") S.cart.statut=e.target.value;
   if(e.target.id==="pt-m" && e.target.value) sheetPts(e.target.value);
